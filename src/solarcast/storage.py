@@ -1,0 +1,257 @@
+"""Raw cached JSON -> clean, UTC-hourly DuckDB tables.
+
+Reads whatever is already cached under data/raw/ (see ingest/energy_charts.py
+and ingest/open_meteo.py -- this module does no fetching itself), cleans it,
+aggregates sub-hourly series to hourly means, runs data-quality checks, and
+writes four tables to data/processed/solarcast.duckdb:
+
+- actuals(hour_utc, solar_mw)              -- national, from /public_power
+- official_forecast(hour_utc, solar_mw)    -- national, from /public_power_forecast
+- capacity(month, installed_mw)            -- national installed PV (DC), monthly
+- weather_da(location, hour_utc, ...)      -- per-location day-ahead weather
+
+Everything is stored in UTC (hard rule 1); convert to Europe/Berlin only for
+display.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from solarcast.config import REPO_ROOT, Settings, load_settings
+from solarcast.ingest import energy_charts as ec
+from solarcast.ingest import open_meteo as om
+
+DB_PATH = REPO_ROOT / "data" / "processed" / "solarcast.duckdb"
+
+
+def connect(db_path: Path = DB_PATH, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open the DuckDB file with its session TimeZone forced to UTC.
+
+    DuckDB otherwise defaults a connection's TimeZone to whatever the OS is
+    set to -- values are still stored
+    correctly as UTC instants, but SELECT would *display* them shifted,
+    which defeats the point of hard rule 1. Every reader of this DB
+    (pipeline, notebooks, the dashboard) should use this instead of calling
+    duckdb.connect() directly.
+    """
+    con = duckdb.connect(str(db_path), read_only=read_only)
+    con.execute("SET TimeZone='UTC'")
+    return con
+
+
+@dataclass
+class QualityReport:
+    """Summary of cleaning decisions for one table -- printed, not hidden."""
+
+    table: str
+    row_count: int
+    duplicate_timestamps: int = 0
+    missing_hours: int = 0
+    negative_values_clipped: int = 0
+    notes: list[str] = field(default_factory=list)
+
+    def is_clean(self) -> bool:
+        return (
+            self.duplicate_timestamps == 0
+            and self.missing_hours == 0
+            and self.negative_values_clipped == 0
+        )
+
+    def __str__(self) -> str:
+        status = "clean" if self.is_clean() else "issues found"
+        lines = [
+            f"[{self.table}] {self.row_count} rows ({status})",
+            f"  duplicate timestamps dropped: {self.duplicate_timestamps}",
+            f"  missing hours (vs. full grid): {self.missing_hours}",
+            f"  negative values clipped to 0:  {self.negative_values_clipped}",
+        ]
+        lines += [f"  note: {note}" for note in self.notes]
+        return "\n".join(lines)
+
+
+def _iter_cached_json(dir_path: Path) -> list[dict]:
+    if not dir_path.exists():
+        return []
+    return [
+        json.loads(path.read_text(encoding="utf-8")) for path in sorted(dir_path.glob("*.json"))
+    ]
+
+
+def _dedupe(df: pd.DataFrame, key_cols: list[str]) -> tuple[pd.DataFrame, int]:
+    n_before = len(df)
+    deduped = df.drop_duplicates(subset=key_cols, keep="first")
+    return deduped, n_before - len(deduped)
+
+
+def _resample_hourly_mean(df: pd.DataFrame, timestamp_col: str, value_col: str) -> pd.DataFrame:
+    """Aggregate a sub-hourly (15-min for Energy-Charts) MW series to hourly means."""
+    series = df.set_index(timestamp_col)[value_col].sort_index()
+    hourly = series.resample("1h").mean()
+    return hourly.reset_index().rename(columns={timestamp_col: "hour_utc"})
+
+
+def _clip_negative(df: pd.DataFrame, value_col: str) -> tuple[pd.DataFrame, int]:
+    """Generation can't be physically negative; clip and report, don't drop
+    (dropping would leave a hole in the hourly grid)."""
+    negative_mask = df[value_col] < 0
+    n_negative = int(negative_mask.sum())
+    if n_negative:
+        df = df.copy()
+        df.loc[negative_mask, value_col] = 0.0
+    return df, n_negative
+
+
+def _count_missing_hours(df: pd.DataFrame, ts_col: str, group_cols: list[str] | None = None) -> int:
+    """Missing hourly timestamps vs. the full expected grid for the data's
+    own min/max range (per group, e.g. per location, if group_cols given)."""
+    if df.empty:
+        return 0
+    if group_cols:
+        return sum(_count_missing_hours(group, ts_col) for _, group in df.groupby(group_cols))
+    full_grid = pd.date_range(df[ts_col].min(), df[ts_col].max(), freq="1h", tz="UTC")
+    return len(full_grid) - df[ts_col].nunique()
+
+
+def load_actuals(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
+    """Cached /public_power responses -> hourly [hour_utc, solar_mw]."""
+    settings = settings or load_settings()
+    payloads = _iter_cached_json(ec.RAW_DIR / "actuals")
+    frames = [ec.parse_production_series(p, "Solar") for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_production_series({})
+
+    raw, n_dupe = _dedupe(raw, ["timestamp_utc"])
+    hourly = _resample_hourly_mean(raw, "timestamp_utc", "value_mw").rename(
+        columns={"value_mw": "solar_mw"}
+    )
+    hourly, n_neg = _clip_negative(hourly, "solar_mw")
+    n_missing = _count_missing_hours(hourly, "hour_utc")
+
+    report = QualityReport(
+        table="actuals",
+        row_count=len(hourly),
+        duplicate_timestamps=n_dupe,
+        missing_hours=n_missing,
+        negative_values_clipped=n_neg,
+    )
+    return hourly, report
+
+
+def load_official_forecast(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
+    """Cached /public_power_forecast responses -> hourly [hour_utc, solar_mw]."""
+    settings = settings or load_settings()
+    payloads = _iter_cached_json(ec.RAW_DIR / "official_forecast")
+    frames = [ec.parse_forecast_series(p) for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_forecast_series({})
+
+    raw, n_dupe = _dedupe(raw, ["timestamp_utc"])
+    hourly = _resample_hourly_mean(raw, "timestamp_utc", "value_mw").rename(
+        columns={"value_mw": "solar_mw"}
+    )
+    hourly, n_neg = _clip_negative(hourly, "solar_mw")
+    n_missing = _count_missing_hours(hourly, "hour_utc")
+
+    report = QualityReport(
+        table="official_forecast",
+        row_count=len(hourly),
+        duplicate_timestamps=n_dupe,
+        missing_hours=n_missing,
+        negative_values_clipped=n_neg,
+    )
+    return hourly, report
+
+
+def load_capacity(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
+    """Cached /installed_power responses -> monthly [month, installed_mw].
+
+    Already monthly (no sub-hourly resampling needed); "missing hours" isn't
+    meaningful here, so that check is skipped and noted.
+    """
+    settings = settings or load_settings()
+    payloads = _iter_cached_json(ec.RAW_DIR / "capacity")
+    frames = [ec.parse_installed_capacity(p) for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_installed_capacity({})
+
+    monthly, n_dupe = _dedupe(raw, ["month"])
+    monthly = monthly.sort_values("month").reset_index(drop=True)
+    monthly, n_neg = _clip_negative(monthly, "installed_mw")
+
+    report = QualityReport(
+        table="capacity",
+        row_count=len(monthly),
+        duplicate_timestamps=n_dupe,
+        negative_values_clipped=n_neg,
+        notes=["monthly series -- missing-hours check not applicable"],
+    )
+    return monthly, report
+
+
+def load_weather_da(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
+    """Cached day-ahead weather responses -> hourly [location, hour_utc, ...].
+
+    Already hourly at source (Open-Meteo), so no resampling -- just dedupe,
+    sort, and quality-check per location.
+    """
+    settings = settings or load_settings()
+    payloads = _iter_cached_json(om.RAW_DIR / "previous_runs")
+    frames = [om.parse_previous_runs(payload, settings.locations) for payload in payloads]
+    raw = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else om.parse_previous_runs([], settings.locations)
+    )
+
+    raw, n_dupe = _dedupe(raw, ["location", "timestamp_utc"])
+    raw = raw.sort_values(["location", "timestamp_utc"]).reset_index(drop=True)
+    raw = raw.rename(columns={"timestamp_utc": "hour_utc"})
+    n_missing = _count_missing_hours(raw, "hour_utc", group_cols=["location"])
+
+    report = QualityReport(
+        table="weather_da",
+        row_count=len(raw),
+        duplicate_timestamps=n_dupe,
+        missing_hours=n_missing,
+    )
+    return raw, report
+
+
+def _write_table(con: duckdb.DuckDBPyConnection, table: str, df: pd.DataFrame) -> None:
+    con.register("_tmp_df", df)
+    con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM _tmp_df")
+    con.unregister("_tmp_df")
+
+
+def build_database(
+    settings: Settings | None = None, db_path: Path = DB_PATH
+) -> dict[str, QualityReport]:
+    """Load every cached raw source, clean it, and (re)write DuckDB tables.
+
+    Safe to re-run: each table is fully replaced from the current contents
+    of data/raw/, so re-running after more months are cached just refreshes
+    the tables. Returns one QualityReport per table so callers (and the
+    daily pipeline, later) can decide whether to alert on data issues.
+    """
+    settings = settings or load_settings()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    reports: dict[str, QualityReport] = {}
+    con = connect(db_path)
+    try:
+        for table, loader in [
+            ("actuals", load_actuals),
+            ("official_forecast", load_official_forecast),
+            ("capacity", load_capacity),
+            ("weather_da", load_weather_da),
+        ]:
+            df, report = loader(settings)
+            _write_table(con, table, df)
+            reports[table] = report
+    finally:
+        con.close()
+
+    return reports

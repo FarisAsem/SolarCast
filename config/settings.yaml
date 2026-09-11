@@ -1,0 +1,51 @@
+# SolarCast DE settings — locations, date range, API base URLs.
+# Keep this the single source of truth; code should read from here, not
+# hardcode these values (see src/solarcast/config.py).
+
+country: de
+
+# Leakage-free training window. PROJECT_PLAN.md section 3 assumed Open-Meteo's
+# Previous Runs API goes back to Jan 2024; verified live (2026-09-11) that it's
+# actually a rolling-window endpoint whose _previous_dayN data only starts
+# ~2024-01-20 (days before that return nulls). Using the first fully-covered
+# day, confirmed by direct test call, not guessed.
+start_date: "2024-01-20"
+
+# ~10 points spread across Germany, weighted toward the south/east where
+# PV is concentrated (PROJECT_PLAN.md section 3).
+locations:
+  - name: munich
+    lat: 48.1374
+    lon: 11.5755
+  - name: nuremberg
+    lat: 49.4521
+    lon: 11.0767
+  - name: augsburg
+    lat: 48.3705
+    lon: 10.8978
+  - name: stuttgart
+    lat: 48.7758
+    lon: 9.1829
+  - name: freiburg
+    lat: 47.9990
+    lon: 7.8421
+  - name: leipzig
+    lat: 51.3397
+    lon: 12.3731
+  - name: cottbus
+    lat: 51.7563
+    lon: 14.3329
+  - name: hanover
+    lat: 52.3759
+    lon: 9.7320
+  - name: cologne
+    lat: 50.9375
+    lon: 6.9603
+  - name: kiel
+    lat: 54.3233
+    lon: 10.1228
+
+api:
+  energy_charts_base: https://api.energy-charts.info
+  open_meteo_forecast_base: https://api.open-meteo.com/v1/forecast
+  open_meteo_previous_runs_base: https://previous-runs-api.open-meteo.com/v1/forecast
