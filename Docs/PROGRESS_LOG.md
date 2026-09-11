@@ -1,16 +1,16 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 11 September 2026_
+_Last updated: 11 September 2026 (Phase 1 modules complete)_
 
 ## Current status
-- **Phase:** 0 – Setup (10–13 Sep)
-- **Overall:** Environment, repo skeleton, and both smoke tests done. Not yet pushed to GitHub.
+- **Phase:** 1 – Data pipeline (14–20 Sep), started early
+- **Overall:** Phase 0 complete and pushed. Phase 1 ingest + storage modules built, verified against live API calls, and unit-tested. Full Jan-2024(ish)→today historical backfill not yet run — needs a go-ahead since it's long and hits Energy-Charts' rate-limited API many times.
 
 ## Environment
 - OS: Windows 11 Pro
 - Python version: 3.12.10 (installed via winget; 3.10.1 was already present and is left alone)
 - Env manager: venv + pip (`.venv/`, `pip install -e ".[dev]"`) — not `uv`, to avoid adding a new tool this session
-- GitHub repo: _(link once created)_
+- GitHub repo: https://github.com/FarisAsem/solarcast
 - Dashboard: _(link once deployed)_
 
 ## Completed
@@ -21,6 +21,12 @@ _Last updated: 11 September 2026_
 - [x] Smoke test: `scripts/smoke_test_energy_charts.py` — `/public_power?country=de` for one day returns 96 rows (15-min resolution, confirms PROJECT_PLAN.md §3 note) with a `Solar` series
 - [x] Smoke test: `scripts/smoke_test_open_meteo.py` — Open-Meteo Forecast API for Munich returns hourly `shortwave_radiation`/`cloud_cover`/`temperature_2m`
 - [x] `ruff check .` and `ruff format --check .` pass clean
+- [x] GitHub repo created and pushed: https://github.com/FarisAsem/solarcast
+- [x] `config/settings.yaml` + `config.py`: 10 locations, start date, API bases, typed loader
+- [x] `ingest/energy_charts.py`: actuals, official day-ahead forecast, installed capacity — monthly chunked caching to `data/raw/`, retry/backoff, tidy parsers
+- [x] `ingest/open_meteo.py`: day-ahead (`_previous_day1`) weather for all 10 locations batched into one call per month, plus a live-forecast fetch for the future daily pipeline
+- [x] `storage.py`: raw cache → clean, UTC-hourly DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`) with a `QualityReport` per table (duplicates, missing hours, negative values clipped) and a `connect()` helper that forces the DuckDB session to UTC
+- [x] `tests/test_ingest.py`: 12 tests against real (captured, not synthetic) fixtures — all passing, no live calls in the tests themselves
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -31,6 +37,11 @@ _Last updated: 11 September 2026_
 | 10 Sep 2026 | Benchmarks: persistence, seasonal naive, Energy-Charts official day-ahead forecast | Honest comparison, industry-relevant |
 | 11 Sep 2026 | Use pip + venv, not `uv`, for Phase 0 | `uv` wasn't installed; pip/venv works immediately with no new tool to add. Can revisit later. |
 | 11 Sep 2026 | Smoke-test scripts live in top-level `scripts/`, not `tests/` or `src/solarcast/ingest/` | They're one-off manual checks proving API params work, not the real (cached, retried) ingest code from Phase 1, and not a pytest suite |
+| 11 Sep 2026 | `start_date` moved from 2024-01-01 to 2024-01-20 | Live-verified: Open-Meteo's Previous Runs API is a rolling window, not a full archive — `_previous_day1` data is null before ~2024-01-20 |
+| 11 Sep 2026 | Installed capacity uses `/installed_power`'s "Solar DC" series, converted GW→MW | Live-verified: no plain "Solar" series exists (split DC/AC); DC (nameplate/module) is the usual meaning of "installed PV capacity"; values come back in GW, everything else in the DB is MW |
+| 11 Sep 2026 | Dropped `cloud_cover_low/mid/high` and `snow_depth` from the weather feature list | Live-verified: always null at the `_previous_day1` lead on this API — not part of the archived model output for that lead time, so they'd just be dead columns |
+| 11 Sep 2026 | DuckDB connections in `storage.py` explicitly `SET TimeZone='UTC'` | DuckDB otherwise defaults a session's display timezone to the OS setting — values were still stored correctly, but would *display* shifted, undermining hard rule 1 for anyone querying the DB directly |
+| 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
 | Model | Daylight MAE (MW) | nMAE | Skill vs persistence | Skill vs official |
@@ -43,9 +54,10 @@ _Last updated: 11 September 2026_
 
 ## Open issues / questions
 - TensorFlow is kept as an optional `pip install -e ".[dl]"` extra, not installed by default — it's only needed from Phase 4 (LSTM/CNN-LSTM) and has Windows-specific install quirks (no native GPU support since 2.10). Revisit then.
-- Local folder is not yet a git repository; no GitHub repo created yet.
+- `.github/workflows/` needs the GitHub token's `workflow` scope added before Phase 5 (`gh auth refresh -h github.com -s workflow`).
+- Full historical backfill (2024-01-20 → today) not yet run — waiting on go-ahead since it makes many real, rate-limited calls to Energy-Charts and will take a while. `data/raw/` currently only has small test-sized caches (a couple of months) from building/verifying the ingest modules.
 
 ## Next 3 tasks
-1. Create GitHub repo `solarcast-de` (private) and push this initial commit
-2. Phase 1: `config/settings.yaml` (locations, start date `2024-01-01`, API base URLs)
-3. Phase 1: `src/solarcast/ingest/energy_charts.py` — actuals, official forecast, capacity, with monthly chunking + caching to `data/raw/` + retry/backoff
+1. Run the full historical backfill once approved: `fetch_range_chunked` for all four Energy-Charts/Open-Meteo sources from `settings.start_date` to today, then `storage.build_database()`
+2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`) — daily profile by season, generation vs irradiance, capacity growth/capacity factor over time
+3. Phase 2: `evaluate.py` + `baselines.py` (persistence, seasonal naive)
