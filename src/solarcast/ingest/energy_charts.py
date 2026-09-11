@@ -57,20 +57,37 @@ def fetch_official_forecast(start: dt.date, end: dt.date, settings: Settings | N
     return get_with_retry(url, params)
 
 
-def fetch_installed_capacity(
-    start: dt.date, end: dt.date, settings: Settings | None = None
-) -> dict:
+def fetch_installed_capacity(settings: Settings | None = None) -> dict:
     """Monthly installed PV capacity, /installed_power.
 
-    start/end are accepted for a consistent fetch_range_chunked interface,
-    but /installed_power doesn't take a date range -- it always returns the
-    full time series for the given time_step, so they're unused here.
+    Unlike /public_power and /public_power_forecast, this endpoint takes no
+    date range -- it always returns the *entire* history for the given
+    time_step. So it deliberately does NOT go through fetch_range_chunked
+    (that would mean ~30 near-identical monthly calls, one rate-limited
+    request each, all returning the same growing series). Use
+    fetch_and_cache_capacity below instead, which caches it as one file.
     """
-    del start, end  # unused: see docstring
     settings = settings or load_settings()
     url = f"{settings.api.energy_charts_base}/installed_power"
     params = {"country": settings.country, "time_step": "monthly"}
     return get_with_retry(url, params)
+
+
+def fetch_and_cache_capacity(settings: Settings | None = None) -> Path:
+    """Fetch /installed_power once and cache it as a single file.
+
+    Re-running just reuses the cache (hard rule 7). To refresh (capacity
+    changes slowly -- monthly at most), delete the cache file manually.
+    """
+    out_dir = RAW_DIR / "capacity"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = out_dir / "all.json"
+
+    if not cache_path.exists():
+        payload = fetch_installed_capacity(settings)
+        cache_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    return cache_path
 
 
 def _month_starts(start_date: dt.date, end_date: dt.date) -> list[dt.date]:
