@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 6 November 2026 (Phase 1 data-quality checks completed)_
+_Last updated: 6 November 2026 (Phase 1 code complete; `baselines.py` written)_
 
 ## Current status
 - **Phase:** 1 – Data pipeline (14–20 Sep), started early
@@ -29,6 +29,8 @@ _Last updated: 6 November 2026 (Phase 1 data-quality checks completed)_
 - [x] `tests/test_ingest.py`: 12 tests against real (captured, not synthetic) fixtures — all passing, no live calls in the tests themselves
 - [x] `storage.py` quality checks completed per the Phase 1 plan: null hours, interior UTC days ≠ 24 rows, and a DST-day spot check (one report line per Europe/Berlin DST-switch day). Fixed a bug where resampling hid gaps (see decisions). 19 tests passing
 - [x] Parsers in `energy_charts.py`/`open_meteo.py` now always return float64 values (an all-null chunk used to come back as object dtype)
+- [x] `python -m solarcast.backfill`: one command that fetches every source for complete months (start_date → end of last month) and builds DuckDB, printing the quality reports. Safe to stop and re-run (5 tests)
+- [x] Phase 2: `baselines.py`: persistence, seasonal naive, official forecast loader, and `build_baseline_frame()` (one row per hour: actual + 3 baselines, the input for `evaluate.py`). 9 tests, including a leakage test. 33 tests passing in total
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -46,6 +48,9 @@ _Last updated: 6 November 2026 (Phase 1 data-quality checks completed)_
 | 6 Nov 2026 | Added `null_hours` to `QualityReport`, separate from `missing_hours` | Bug: `_resample_hourly_mean` fills gaps in the 15-min series with NaN rows, so the grid-based missing-hours check always reported 0. Gaps now show up as null hours (regression test added) |
 | 6 Nov 2026 | Per-day check ignores the first and last day of each series | Energy-Charts reads `start`/`end` as inclusive **Europe/Berlin** days (fixture `start=end=2024-06-01` spans 2024-05-31 22:00Z → 2024-06-01 21:45Z), so a backfill's first UTC day starts at 22:00/23:00Z, and "today" is in progress. Interior UTC days must have exactly 24 rows (UTC has no DST) |
 | 6 Nov 2026 | DST-switch days found from the Berlin UTC offset, not hardcoded | Simpler to explain and can't be wrong about "last Sunday of March/October" edge cases |
+| 6 Nov 2026 | Backfill fetches complete months only; `--end` must be a month's last day | `fetch_range_chunked` caches one file per month and never refetches it, so a month cached while still running would stay cut off forever |
+| 6 Nov 2026 | Naive baselines look back from **D-2**, not D-1: persistence = D-2, seasonal naive = mean of D-8…D-2 | Forecast is made at ~08:00 UTC on D-1 (hard rule 3), when the last *complete* day is D-2. Using D-1 would give the baselines data our model can't have. A test checks that changing D-1/D actuals doesn't change the forecast for D |
+| 6 Nov 2026 | Baselines match hours in UTC and work in MW | The sun follows UTC, not the Berlin wall clock (which jumps at DST); capacity growth over a 2–8-day lookback is negligible |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
@@ -65,7 +70,10 @@ _Last updated: 6 November 2026 (Phase 1 data-quality checks completed)_
 - DST behaviour of the raw Energy-Charts data not yet checked against a real DST day: the test machine's network blocks `api.energy-charts.info`. The `DST day …` lines in the `actuals`/`official_forecast` quality reports will answer this once the backfill runs locally.
 - The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
 
+- **Bug, not fixed yet (touches both ingest modules):** `fetch_range_chunked` caches the current, still-running month as `<YYYY-MM>.json`, and every later run skips it, so that month stays cut off. The backfill avoids it by fetching complete months only, but the daily pipeline (Phase 5) will need recent days. Proposed fix: write the in-progress month as `<YYYY-MM>.partial.json`, overwrite it on each run, and delete it once the complete file exists.
+- **Official forecast timing, unverified:** we don't yet know when Energy-Charts' day-ahead solar forecast is issued. If it's after our 08:00 UTC cutoff on D-1 (TSO day-ahead forecasts are often published in the afternoon), it has newer information than our model. That doesn't make it an unfair benchmark, but the README should say so. Check the Energy-Charts docs / methodology page.
+
 ## Next 3 tasks
-1. Run the full historical backfill locally once approved: `fetch_range_chunked` for actuals, official forecast, and Open-Meteo previous runs from `settings.start_date` to today, plus `fetch_and_cache_capacity()`, then `storage.build_database()`. Read every `QualityReport` and note anything flagged here
-2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`) — daily profile by season, generation vs irradiance, capacity growth/capacity factor over time
-3. Phase 2: `evaluate.py` + `baselines.py` (persistence, seasonal naive)
+1. Run `python -m solarcast.backfill`, read the quality reports (including the `DST day …` lines), and note anything flagged here
+2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation
+3. Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight mask, walk-forward by month. Its input is `baselines.build_baseline_frame(con)`. Then the baseline results table (per month + overall)
