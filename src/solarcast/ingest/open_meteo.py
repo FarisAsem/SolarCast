@@ -160,7 +160,9 @@ def parse_previous_runs(payload: list[dict], locations: tuple[Location, ...]) ->
             "timestamp_utc": pd.to_datetime(hourly["time"], utc=True),
         }
         for var in HOURLY_VARIABLES:
-            data[var] = hourly.get(f"{var}_previous_day1", [])
+            # float64 so an all-null column (e.g. before the API's window
+            # starts) is NaN, not object dtype.
+            data[var] = pd.Series(hourly.get(f"{var}_previous_day1", []), dtype="float64")
         frames.append(pd.DataFrame(data))
 
     if not frames:

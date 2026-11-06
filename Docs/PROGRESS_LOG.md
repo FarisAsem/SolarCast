@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 11 September 2026 (Phase 1 modules complete)_
+_Last updated: 6 November 2026 (Phase 1 data-quality checks completed)_
 
 ## Current status
 - **Phase:** 1 – Data pipeline (14–20 Sep), started early
@@ -27,6 +27,8 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 - [x] `ingest/open_meteo.py`: day-ahead (`_previous_day1`) weather for all 10 locations batched into one call per month, plus a live-forecast fetch for the future daily pipeline
 - [x] `storage.py`: raw cache → clean, UTC-hourly DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`) with a `QualityReport` per table (duplicates, missing hours, negative values clipped) and a `connect()` helper that forces the DuckDB session to UTC
 - [x] `tests/test_ingest.py`: 12 tests against real (captured, not synthetic) fixtures — all passing, no live calls in the tests themselves
+- [x] `storage.py` quality checks completed per the Phase 1 plan: null hours, interior UTC days ≠ 24 rows, and a DST-day spot check (one report line per Europe/Berlin DST-switch day). Fixed a bug where resampling hid gaps (see decisions). 19 tests passing
+- [x] Parsers in `energy_charts.py`/`open_meteo.py` now always return float64 values (an all-null chunk used to come back as object dtype)
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -41,6 +43,9 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 | 11 Sep 2026 | Installed capacity uses `/installed_power`'s "Solar DC" series, converted GW→MW | Live-verified: no plain "Solar" series exists (split DC/AC); DC (nameplate/module) is the usual meaning of "installed PV capacity"; values come back in GW, everything else in the DB is MW |
 | 11 Sep 2026 | Dropped `cloud_cover_low/mid/high` and `snow_depth` from the weather feature list | Live-verified: always null at the `_previous_day1` lead on this API — not part of the archived model output for that lead time, so they'd just be dead columns |
 | 11 Sep 2026 | DuckDB connections in `storage.py` explicitly `SET TimeZone='UTC'` | DuckDB otherwise defaults a session's display timezone to the OS setting — values were still stored correctly, but would *display* shifted, undermining hard rule 1 for anyone querying the DB directly |
+| 6 Nov 2026 | Added `null_hours` to `QualityReport`, separate from `missing_hours` | Bug: `_resample_hourly_mean` fills gaps in the 15-min series with NaN rows, so the grid-based missing-hours check always reported 0. Gaps now show up as null hours (regression test added) |
+| 6 Nov 2026 | Per-day check ignores the first and last day of each series | Energy-Charts reads `start`/`end` as inclusive **Europe/Berlin** days (fixture `start=end=2024-06-01` spans 2024-05-31 22:00Z → 2024-06-01 21:45Z), so a backfill's first UTC day starts at 22:00/23:00Z, and "today" is in progress. Interior UTC days must have exactly 24 rows (UTC has no DST) |
+| 6 Nov 2026 | DST-switch days found from the Berlin UTC offset, not hardcoded | Simpler to explain and can't be wrong about "last Sunday of March/October" edge cases |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
@@ -57,7 +62,10 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 - `.github/workflows/` needs the GitHub token's `workflow` scope added before Phase 5 (`gh auth refresh -h github.com -s workflow`).
 - Full historical backfill (2024-01-20 → today) not yet run — waiting on go-ahead since it makes many real, rate-limited calls to Energy-Charts and will take a while. `data/raw/` currently only has small test-sized caches (a couple of months) from building/verifying the ingest modules.
 
+- DST behaviour of the raw Energy-Charts data not yet checked against a real DST day: the test machine's network blocks `api.energy-charts.info`. The `DST day …` lines in the `actuals`/`official_forecast` quality reports will answer this once the backfill runs locally.
+- The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
+
 ## Next 3 tasks
-1. Run the full historical backfill once approved: `fetch_range_chunked` for all four Energy-Charts/Open-Meteo sources from `settings.start_date` to today, then `storage.build_database()`
+1. Run the full historical backfill locally once approved: `fetch_range_chunked` for actuals, official forecast, and Open-Meteo previous runs from `settings.start_date` to today, plus `fetch_and_cache_capacity()`, then `storage.build_database()`. Read every `QualityReport` and note anything flagged here
 2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`) — daily profile by season, generation vs irradiance, capacity growth/capacity factor over time
 3. Phase 2: `evaluate.py` + `baselines.py` (persistence, seasonal naive)

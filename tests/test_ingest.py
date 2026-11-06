@@ -14,10 +14,20 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from solarcast import storage
 from solarcast.config import Location
 from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import open_meteo as om
-from solarcast.storage import _clip_negative, _count_missing_hours, _dedupe, _resample_hourly_mean
+from solarcast.storage import (
+    _clip_negative,
+    _count_missing_hours,
+    _count_null_hours,
+    _dedupe,
+    _dst_spot_check,
+    _dst_transition_dates,
+    _incomplete_days,
+    _resample_hourly_mean,
+)
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -43,6 +53,14 @@ def test_parse_production_series_missing_type_returns_empty():
     df = ec.parse_production_series({"unix_seconds": [], "production_types": []}, "Solar")
     assert df.empty
     assert list(df.columns) == ["timestamp_utc", "value_mw"]
+
+
+def test_parse_forecast_series_all_null_is_float_nan():
+    # A chunk where the API has no values yet must still resample cleanly.
+    payload = {"unix_seconds": [1717192800, 1717193700], "forecast_values": [None, None]}
+    df = ec.parse_forecast_series(payload)
+    assert df["value_mw"].dtype == "float64"
+    assert df["value_mw"].isna().all()
 
 
 def test_parse_forecast_series_uses_flat_forecast_values():
@@ -140,3 +158,77 @@ def test_count_missing_hours_detects_a_gap():
 def test_count_missing_hours_no_gap_is_zero():
     df = pd.DataFrame({"hour_utc": pd.date_range("2024-01-01", periods=5, freq="1h", tz="UTC")})
     assert _count_missing_hours(df, "hour_utc") == 0
+
+
+def _hourly_frame(start: str, periods: int) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "hour_utc": pd.date_range(start, periods=periods, freq="1h", tz="UTC"),
+            "solar_mw": 1.0,
+        }
+    )
+
+
+def test_resample_gap_is_caught_as_null_hours():
+    # Regression: resampling fills a gap with NaN rows, so the grid check
+    # alone reports 0 missing -- the null check must catch it instead.
+    df = pd.DataFrame(
+        {
+            "timestamp_utc": pd.to_datetime(["2024-01-01T00:00Z", "2024-01-01T03:00Z"]),
+            "value_mw": [1.0, 2.0],
+        }
+    )
+    hourly = _resample_hourly_mean(df, "timestamp_utc", "value_mw")
+    assert _count_missing_hours(hourly, "hour_utc") == 0
+    assert _count_null_hours(hourly, ["value_mw"]) == 2
+
+
+def test_incomplete_days_flags_interior_day_but_not_edges():
+    # Partial first day (starts 23:00) and partial last day are expected.
+    df = _hourly_frame("2024-01-01T23:00", 1 + 24 * 3 + 5)
+    assert _incomplete_days(df, "hour_utc") == []
+
+    # Drop one hour from an interior day -> that day is flagged.
+    df = df[df["hour_utc"] != pd.Timestamp("2024-01-03T12:00", tz="UTC")]
+    assert _incomplete_days(df, "hour_utc") == ["2024-01-03"]
+
+
+def test_incomplete_days_per_location():
+    a = _hourly_frame("2024-01-01", 24 * 3).assign(location="a")
+    b = _hourly_frame("2024-01-01", 24 * 3).assign(location="b")
+    b = b.drop(index=30)  # an hour on 2024-01-02
+    df = pd.concat([a, b], ignore_index=True)
+    assert _incomplete_days(df, "hour_utc", group_cols=["location"]) == ["b:2024-01-02"]
+
+
+def test_dst_transition_dates_2024():
+    dates = _dst_transition_dates(
+        pd.Timestamp("2024-01-01", tz="UTC"), pd.Timestamp("2024-12-31", tz="UTC")
+    )
+    assert dates == [dt.date(2024, 3, 31), dt.date(2024, 10, 27)]
+
+
+def test_dst_spot_check_ok_on_full_utc_grid():
+    df = _hourly_frame("2024-03-30", 24 * 3)
+    notes = _dst_spot_check(df, "hour_utc", ["solar_mw"])
+    assert notes == ["DST day 2024-03-31: 24 rows, 0 null -> ok"]
+
+
+def test_load_actuals_end_to_end_from_cached_fixture(tmp_path, monkeypatch):
+    # Real one-day /public_power response (Berlin day 2024-06-01 =
+    # 2024-05-31 22:00Z .. 2024-06-01 21:45Z) placed in a fake raw cache.
+    cache_dir = tmp_path / "actuals"
+    cache_dir.mkdir()
+    (cache_dir / "2024-06.json").write_text(
+        (FIXTURES_DIR / "energy_charts_public_power.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ec, "RAW_DIR", tmp_path)
+
+    hourly, report = storage.load_actuals()
+
+    assert len(hourly) == 24  # 96 quarter-hours -> 24 hourly means
+    assert hourly["hour_utc"].iloc[0] == pd.Timestamp("2024-05-31T22:00", tz="UTC")
+    assert report.null_hours == 0
+    assert report.missing_hours == 0
+    assert report.duplicate_timestamps == 0

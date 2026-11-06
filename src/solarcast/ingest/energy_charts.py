@@ -36,7 +36,14 @@ SLEEP_BETWEEN_CALLS_SECONDS = 1.5
 
 
 def fetch_actuals(start: dt.date, end: dt.date, settings: Settings | None = None) -> dict:
-    """Actual public net solar generation, /public_power."""
+    """Actual public net solar generation, /public_power.
+
+    Note (verified from the captured fixture, start=end=2024-06-01): the API
+    reads `start`/`end` as *inclusive Europe/Berlin calendar days*, so the
+    response spans 2024-05-31 22:00Z -> 2024-06-01 21:45Z. Consecutive monthly
+    chunks therefore tile without gaps or overlap; only the very first and
+    last UTC day of a backfill are partial. Same for /public_power_forecast.
+    """
     settings = settings or load_settings()
     url = f"{settings.api.energy_charts_base}/public_power"
     params = {"country": settings.country, "start": start.isoformat(), "end": end.isoformat()}
@@ -158,7 +165,9 @@ def parse_production_series(payload: dict, production_type: str = "Solar") -> pd
     return pd.DataFrame(
         {
             "timestamp_utc": pd.to_datetime(timestamps, unit="s", utc=True),
-            "value_mw": series["data"],
+            # float64 even if every value is null (JSON null -> NaN), so
+            # downstream resampling never sees an object-dtype column.
+            "value_mw": pd.Series(series["data"], dtype="float64"),
         }
     )
 
@@ -177,7 +186,7 @@ def parse_forecast_series(payload: dict) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "timestamp_utc": pd.to_datetime(timestamps, unit="s", utc=True),
-            "value_mw": values,
+            "value_mw": pd.Series(values, dtype="float64"),
         }
     )
 
