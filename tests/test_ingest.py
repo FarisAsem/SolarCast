@@ -7,6 +7,7 @@ captured once while building these modules, not synthetic data.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 from pathlib import Path
@@ -15,7 +16,7 @@ import pandas as pd
 import pytest
 
 from solarcast import storage
-from solarcast.config import Location
+from solarcast.config import Location, load_settings
 from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import open_meteo as om
 from solarcast.storage import (
@@ -220,7 +221,8 @@ def test_load_actuals_end_to_end_from_cached_fixture(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(ec, "RAW_DIR", tmp_path)
 
-    hourly, report = storage.load_actuals()
+    settings = dataclasses.replace(load_settings(), power_source="energy_charts")
+    hourly, report = storage.load_actuals(settings)
 
     assert len(hourly) == 24  # 96 quarter-hours -> 24 hourly means
     assert hourly["hour_utc"].iloc[0] == pd.Timestamp("2024-05-31T22:00", tz="UTC")

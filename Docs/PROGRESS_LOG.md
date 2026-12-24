@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (`evaluate.py` written; full backfill waiting on an Energy-Charts outage)_
+_Last updated: 24 December 2026 (switched generation, forecast and capacity to SMARD)_
 
 ## Current status
 - **Phase:** 1 – Data pipeline (14–20 Sep), started early
@@ -34,6 +34,7 @@ _Last updated: 24 December 2026 (`evaluate.py` written; full backfill waiting on
 - [x] Fixed the month-caching bug: `ingest/_cache.py` is now the one month-by-month cache for both ingest modules (it replaces two copies of the same loop). 41 tests passing in total
 - [x] Day-ahead weather loaded locally: all 35 months (Jan 2024 – Nov 2026) cached on the development PC
 - [x] Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight filter, scoring on common hours, `walk_forward()`, and `python -m solarcast.evaluate` for the baseline results table. 50 tests passing in total
+- [x] `ingest/smard.py`: generation, official forecast and installed capacity from SMARD, the source used from now on. `power_source` in `config/settings.yaml` switches back to Energy-Charts. A full load from SMARD takes about 6 minutes; every quality check was clean, including all 6 clock-change days. 65 tests passing in total
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -59,31 +60,34 @@ _Last updated: 24 December 2026 (`evaluate.py` written; full backfill waiting on
 | 24 Dec 2026 | Daylight = sun above the horizon at the middle of the hour at any of the 10 locations | Based on sun position, not `actual > 0`, so the values being scored don't decide which hours count. On the real 1 June 2024 sample it matches the hours with generation (5 MW left out, against a 22,500 MW peak) |
 | 24 Dec 2026 | Every forecast is scored on the same hours; an hour missing from any of them is dropped for all | pandas skips NaN when averaging, so forecasts could otherwise be scored on different hours without anyone noticing |
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
+| 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
+| 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
+_SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month values: `python -m solarcast.evaluate`._
+
 | Model | Daylight MAE (MW) | nMAE | Skill vs persistence | Skill vs official |
 |---|---|---|---|---|
-| Persistence | – | – | – | – |
-| Seasonal naive | – | – | – | – |
-| Official forecast | – | – | – | – |
+| Persistence | 4,746 | 4.6% | 0 | −2.80 |
+| Seasonal naive | 4,504 | 4.4% | 0.05 | −2.60 |
+| Official forecast | 1,250 | 1.2% | 0.74 | 0 |
 | LightGBM | – | – | – | – |
 | LSTM / CNN-LSTM | – | – | – | – |
 
 ## Open issues / questions
 - TensorFlow is kept as an optional `pip install -e ".[dl]"` extra, not installed by default — it's only needed from Phase 4 (LSTM/CNN-LSTM) and has Windows-specific install quirks (no native GPU support since 2.10). Revisit then.
 - `.github/workflows/` needs the GitHub token's `workflow` scope added before Phase 5 (`gh auth refresh -h github.com -s workflow`).
-- Full historical backfill (2024-01-20 → today) not yet run — waiting on go-ahead since it makes many real, rate-limited calls to Energy-Charts and will take a while. `data/raw/` currently only has small test-sized caches (a couple of months) from building/verifying the ingest modules.
 
-- DST behaviour of the raw Energy-Charts data not yet checked against a real DST day: the test machine's network blocks `api.energy-charts.info`. The `DST day …` lines in the `actuals`/`official_forecast` quality reports will answer this once the backfill runs locally.
 - The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
 
 - **Capacity is never refreshed:** `fetch_and_cache_capacity()` keeps its first download until the file is deleted by hand. Fine for the backfill, but the daily pipeline (Phase 5) needs a refresh rule.
-- **Weather is probably shifted by one hour against generation (important for `features.py`):** Energy-Charts timestamps mark the *start* of the hour, but Open-Meteo radiation appears to be the average of the *preceding* hour, so its 19:00 value covers 18:00–19:00. Evidence: Munich on 1 June 2024 still shows radiation at 19:00 although the sun sets at about 19:05 UTC. Confirm in the Open-Meteo docs ("Valid time" column), then shift radiation back by one hour when joining.
-- **Energy-Charts outage:** the whole API returned 503 on 24 Dec 2026, so the backfill stopped at its first request. Rerun `python -m solarcast.backfill` when it's back. Do **not** delete `data/raw/` again.
-- **Official forecast timing, unverified:** we don't yet know when Energy-Charts' day-ahead solar forecast is issued. If it's after our 08:00 UTC cutoff on D-1 (TSO day-ahead forecasts are often published in the afternoon), it has newer information than our model. That doesn't make it an unfair benchmark, but the README should say so. Check the Energy-Charts docs / methodology page.
+- **Weather is probably shifted by one hour against generation (important for `features.py`):** generation timestamps (SMARD and Energy-Charts) mark the *start* of the hour, but Open-Meteo radiation appears to be the average of the *preceding* hour, so its 19:00 value covers 18:00–19:00. Evidence: Munich on 1 June 2024 still shows radiation at 19:00 although the sun sets at about 19:05 UTC. Confirm in the Open-Meteo docs ("Valid time" column), then shift radiation back by one hour when joining.
+- **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
+- **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
+- **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
 
 ## Next 3 tasks
-1. When Energy-Charts is back, run `python -m solarcast.backfill`, read the quality reports (including the `DST day …` lines), and note anything flagged here
-2. Run `python -m solarcast.evaluate`, copy the baseline results into "Results so far", and check that they make sense
+1. Run `python -m solarcast.backfill` (the weather is already cached) and check the quality reports
+2. Run `python -m solarcast.evaluate` and compare with "Results so far"
 3. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation

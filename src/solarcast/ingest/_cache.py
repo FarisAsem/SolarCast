@@ -81,6 +81,7 @@ def fetch_months(
         if is_final:
             partial_path.unlink(missing_ok=True)
         paths.append(path)
+        print(f"  saved {path.name}", flush=True)  # a full load takes minutes
         time.sleep(sleep_seconds)
 
     return paths
