@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (switched generation, forecast and capacity to SMARD)_
+_Last updated: 24 December 2026 (Phase 1 done; EDA notebook written)_
 
 ## Current status
-- **Phase:** 1 – Data pipeline (14–20 Sep), started early
-- **Overall:** Phase 0 complete and pushed. Phase 1 ingest + storage modules built, verified against live API calls, and unit-tested. Full Jan-2024(ish)→today historical backfill not yet run — needs a go-ahead since it's long and hits Energy-Charts' rate-limited API many times.
+- **Phase:** 2 – EDA + baselines
+- **Overall:** Phase 1 is complete: all data is loaded on the development PC and the quality checks are clean. Phase 2 has its baseline results; the EDA notebook is written and needs one run on the full weather data.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -35,6 +35,8 @@ _Last updated: 24 December 2026 (switched generation, forecast and capacity to S
 - [x] Day-ahead weather loaded locally: all 35 months (Jan 2024 – Nov 2026) cached on the development PC
 - [x] Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight filter, scoring on common hours, `walk_forward()`, and `python -m solarcast.evaluate` for the baseline results table. 50 tests passing in total
 - [x] `ingest/smard.py`: generation, official forecast and installed capacity from SMARD, the source used from now on. `power_source` in `config/settings.yaml` switches back to Energy-Charts. A full load from SMARD takes about 6 minutes; every quality check was clean, including all 6 clock-change days. 65 tests passing in total
+- [x] **Phase 1 complete:** full data load on the development PC (Jan 2024 – Nov 2026). Generation, forecast and capacity are clean. Weather has 4,440 null hours, all before the archive starts on 19 January 2024, 12:00 UTC
+- [x] `notebooks/01_eda.ipynb`: profile by season, weather/generation alignment, generation vs radiation, capacity and capacity factor, correlation by location. Tested on all generation data but only Jan–Sep 2024 weather
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -62,6 +64,7 @@ _Last updated: 24 December 2026 (switched generation, forecast and capacity to S
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 24 Dec 2026 | Radiation and snowfall must be moved **one hour earlier** before joining with generation; cloud cover and temperature stay | Open-Meteo's docs give radiation as the mean, and snowfall as the sum, of the *preceding* hour, while SMARD labels the start of the hour. On 3,581 daylight hours (Jan–Sep 2024) the correlation with generation rises from 0.904 to 0.981 |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
@@ -82,12 +85,11 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
 
 - **Capacity is never refreshed:** `fetch_and_cache_capacity()` keeps its first download until the file is deleted by hand. Fine for the backfill, but the daily pipeline (Phase 5) needs a refresh rule.
-- **Weather is probably shifted by one hour against generation (important for `features.py`):** generation timestamps (SMARD and Energy-Charts) mark the *start* of the hour, but Open-Meteo radiation appears to be the average of the *preceding* hour, so its 19:00 value covers 18:00–19:00. Evidence: Munich on 1 June 2024 still shows radiation at 19:00 although the sun sets at about 19:05 UTC. Confirm in the Open-Meteo docs ("Valid time" column), then shift radiation back by one hour when joining.
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
 
 ## Next 3 tasks
-1. Run `python -m solarcast.backfill` (the weather is already cached) and check the quality reports
-2. Run `python -m solarcast.evaluate` and compare with "Results so far"
-3. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation
+1. Run all cells of `notebooks/01_eda.ipynb` on the full weather data, check that the conclusions still hold, and commit it with its plots
+2. Phase 3: `features.py`: weather moved by one hour (see decisions), pvlib sun position and clear-sky radiation, calendar, capacity. Plus `tests/test_features.py` with a leakage test
+3. Phase 3: `models/lgbm.py`, tested with `evaluate.walk_forward()` against the baselines
