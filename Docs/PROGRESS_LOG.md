@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (Phase 1 done; EDA notebook written)_
+_Last updated: 24 December 2026 (EDA notebook and features.py written; weather lead time to decide)_
 
 ## Current status
 - **Phase:** 2 – EDA + baselines
@@ -37,6 +37,7 @@ _Last updated: 24 December 2026 (Phase 1 done; EDA notebook written)_
 - [x] `ingest/smard.py`: generation, official forecast and installed capacity from SMARD, the source used from now on. `power_source` in `config/settings.yaml` switches back to Energy-Charts. A full load from SMARD takes about 6 minutes; every quality check was clean, including all 6 clock-change days. 65 tests passing in total
 - [x] **Phase 1 complete:** full data load on the development PC (Jan 2024 – Nov 2026). Generation, forecast and capacity are clean. Weather has 4,440 null hours, all before the archive starts on 19 January 2024, 12:00 UTC
 - [x] `notebooks/01_eda.ipynb`: profile by season, weather/generation alignment, generation vs radiation, capacity and capacity factor, correlation by location. Tested on all generation data but only Jan–Sep 2024 weather
+- [x] `features.py`: weather moved by one hour, pvlib sun position and clear-sky radiation, calendar, generation up to D-2. `load_model_data()` returns features plus target. `tests/test_features.py` has 10 tests, including two for leakage
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -88,8 +89,10 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
+- **Weather forecasts are partly too new (decide before training):** Open-Meteo's docs define `_previous_day1` as the value predicted 24 hours before the valid time. For 14:00 on day D that is a forecast from about 14:00 on D-1, after our 08:00 UTC cutoff, so hard rule 2 (day-1 lead) contradicts hard rule 3. Options: (a) `_previous_day2`, always old enough but older than what we would really have; (b) the Single Runs API with ECMWF's 00 UTC run, exact but only from 14 March 2024 and one request per day. Recommended: (a). It means reloading the weather, and correcting section 2 of the EDA notebook, which says the whole forecast is available in time. Results so far (0.904 -> 0.981) use `_previous_day1`.
+- **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. Run all cells of `notebooks/01_eda.ipynb` on the full weather data, check that the conclusions still hold, and commit it with its plots
-2. Phase 3: `features.py`: weather moved by one hour (see decisions), pvlib sun position and clear-sky radiation, calendar, capacity. Plus `tests/test_features.py` with a leakage test
+1. **Decide the weather lead time** (see open issues), then reload the weather
+2. Run `notebooks/01_eda.ipynb` on the full weather data and commit it with its plots
 3. Phase 3: `models/lgbm.py`, tested with `evaluate.walk_forward()` against the baselines

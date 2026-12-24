@@ -1,0 +1,134 @@
+"""Turn weather, sun position, calendar and past generation into model inputs.
+
+One row per hour, indexed by hour_utc (the *start* of the hour, like the
+generation data). Every feature for target day D must already be known at
+~08:00 UTC on D-1 (hard rule 3):
+
+- Weather: a forecast, never an observation. Which forecast run it comes
+  from is decided where the weather is downloaded (ingest/open_meteo.py).
+- Sun position and calendar: can be calculated years ahead.
+- Past generation: only up to D-2, the last complete day. Reuses the lags
+  from baselines.py, so there is one tested definition of "last full day".
+"""
+
+from __future__ import annotations
+
+import duckdb
+import pandas as pd
+import pvlib
+
+from solarcast.baselines import load_hourly_series, persistence, seasonal_naive
+from solarcast.config import Location, load_settings
+from solarcast.evaluate import capacity_for_hours
+
+TARGET = "capacity_factor"
+
+# Open-Meteo gives these for the hour *before* the timestamp (mean or sum),
+# but our hours are labelled by their start. cloud_cover and temperature_2m
+# are values at the timestamp itself.
+PRECEDING_HOUR_VARIABLES = [
+    "shortwave_radiation",
+    "direct_radiation",
+    "diffuse_radiation",
+    "snowfall",
+]
+INSTANT_VARIABLES = ["cloud_cover", "temperature_2m"]
+
+# Below this clear-sky radiation (W/m2) the sun is so low that dividing by
+# it gives meaningless ratios.
+MIN_CLEAR_SKY = 20
+
+
+def weather_features(weather: pd.DataFrame) -> pd.DataFrame:
+    """Country means of every weather variable, plus radiation per location.
+
+    `weather` is the long weather_da table [location, hour_utc, ...]. A mean
+    is NaN if any location is missing, so it always covers the same places.
+    """
+    columns = {}
+    for variable in PRECEDING_HOUR_VARIABLES + INSTANT_VARIABLES:
+        by_location = weather.pivot(index="hour_utc", columns="location", values=variable)
+        if variable in PRECEDING_HOUR_VARIABLES:
+            # The value stamped 11:00 covers 10:00-11:00: move it to 10:00.
+            by_location = by_location.shift(-1, freq="h").reindex(by_location.index)
+        columns[variable] = by_location.mean(axis=1, skipna=False)
+        if variable == "shortwave_radiation":
+            for location in by_location:
+                columns[f"radiation_{location}"] = by_location[location]
+    return pd.DataFrame(columns)
+
+
+def solar_features(hours: pd.DatetimeIndex, locations: tuple[Location, ...]) -> pd.DataFrame:
+    """Sun height and cloudless-sky radiation, averaged over the locations.
+
+    Calculated for the middle of each hour. The Haurwitz clear-sky model
+    needs nothing but the sun's position.
+    """
+    mid_hour = hours + pd.Timedelta(minutes=30)
+    elevation, clear_sky = 0.0, 0.0
+    for loc in locations:
+        position = pvlib.solarposition.get_solarposition(mid_hour, loc.lat, loc.lon)
+        elevation += position["elevation"].to_numpy() / len(locations)
+        haurwitz = pvlib.clearsky.haurwitz(position["apparent_zenith"])
+        clear_sky += haurwitz["ghi"].to_numpy() / len(locations)
+    return pd.DataFrame(
+        {"solar_elevation": elevation, "clear_sky_radiation": clear_sky}, index=hours
+    )
+
+
+def calendar_features(hours: pd.DatetimeIndex) -> pd.DataFrame:
+    """Hour, day of the year and weekend flag.
+
+    Plain numbers, because tree models split on thresholds. day_of_year also
+    lets the model learn that SMARD's yearly capacity figure gets more and
+    more out of date until the January update. Weekends follow the German
+    calendar, so they are read off in German time.
+    """
+    return pd.DataFrame(
+        {
+            "hour": hours.hour,
+            "day_of_year": hours.day_of_year,
+            "is_weekend": (hours.tz_convert("Europe/Berlin").day_of_week >= 5).astype(int),
+        },
+        index=hours,
+    )
+
+
+def build_features(
+    weather: pd.DataFrame, past_capacity_factor: pd.Series, locations: tuple[Location, ...]
+) -> pd.DataFrame:
+    """All model inputs, one row per hour in `weather`.
+
+    Works for training and for tomorrow's forecast: hours in `weather` may
+    lie beyond the end of `past_capacity_factor`.
+    """
+    features = weather_features(weather)
+    hours = features.index
+    features = features.join([solar_features(hours, locations), calendar_features(hours)])
+
+    # Clear-sky index: 1 = cloudless, near 0 = heavy cloud. Tells the model
+    # how cloudy it is separately from how high the sun is.
+    clear_sky = features["clear_sky_radiation"]
+    index = features["shortwave_radiation"] / clear_sky.where(clear_sky > MIN_CLEAR_SKY)
+    features["clear_sky_index"] = index.clip(upper=1.5)
+
+    features["last_full_day"] = persistence(past_capacity_factor, target_index=hours)
+    features["last_7_full_days"] = seasonal_naive(past_capacity_factor, target_index=hours)
+    return features
+
+
+def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Features plus the target (capacity_factor) for all hours that have both.
+
+    Ready for evaluate.walk_forward(data, TARGET, ...). Multiply predictions
+    by installed capacity to get MW.
+    """
+    actual_mw = load_hourly_series(con, "actuals")
+    capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
+    weather = con.execute("SELECT * FROM weather_da").df()
+
+    capacity_factor = actual_mw / capacity_for_hours(capacity, actual_mw.index)
+    data = build_features(weather, capacity_factor, load_settings().locations)
+    data[TARGET] = capacity_factor.reindex(data.index)
+    # Drops the hours before the weather archive starts.
+    return data.dropna(subset=[TARGET, *PRECEDING_HOUR_VARIABLES, *INSTANT_VARIABLES])

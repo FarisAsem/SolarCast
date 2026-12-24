@@ -1,0 +1,163 @@
+"""Tests for features.py: no leakage, correct alignment, sensible sun position."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+
+from solarcast import features as ft
+from solarcast.config import load_settings
+from solarcast.ingest import open_meteo as om
+from solarcast.storage import _write_table
+
+LOCATIONS = load_settings().locations[:2]
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+def _hours(start: str, days: int) -> pd.DatetimeIndex:
+    return pd.date_range(start, periods=24 * days, freq="1h", tz="UTC")
+
+
+def _weather(hours: pd.DatetimeIndex, seed: int = 0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    frames = [
+        pd.DataFrame(
+            {"location": loc.name, "hour_utc": hours}
+            | {var: rng.uniform(0, 100, len(hours)) for var in om.HOURLY_VARIABLES}
+        )
+        for loc in LOCATIONS
+    ]
+    return pd.concat(frames, ignore_index=True)
+
+
+def _past(hours: pd.DatetimeIndex) -> pd.Series:
+    return pd.Series(np.random.default_rng(1).uniform(0, 1, len(hours)), index=hours)
+
+
+# --- leakage -----------------------------------------------------------------
+
+
+def test_generation_from_the_day_before_or_later_cannot_change_the_features():
+    # The forecast for 12 June is made at 08:00 UTC on 11 June. Whatever
+    # happens on 11 or 12 June must not be visible in its features.
+    hours = _hours("2024-06-01", 12)
+    weather, past = _weather(hours), _past(hours)
+    before = ft.build_features(weather, past, LOCATIONS).loc["2024-06-12"]
+
+    past.loc["2024-06-11":] = 99.0
+    after = ft.build_features(weather, past, LOCATIONS).loc["2024-06-12"]
+
+    pd.testing.assert_frame_equal(before, after)
+
+
+def test_features_for_tomorrow_need_no_generation_from_today():
+    hours = _hours("2024-06-01", 12)
+    past = _past(hours).loc[:"2024-06-10"]  # nothing known for 11 and 12 June
+    tomorrow = ft.build_features(_weather(hours), past, LOCATIONS).loc["2024-06-12"]
+
+    assert tomorrow[["last_full_day", "last_7_full_days"]].notna().all().all()
+    assert tomorrow["last_full_day"].tolist() == past.loc["2024-06-10"].tolist()
+
+
+def test_target_is_not_among_the_features():
+    hours = _hours("2024-06-01", 3)
+    assert ft.TARGET not in ft.build_features(_weather(hours), _past(hours), LOCATIONS)
+
+
+# --- alignment ---------------------------------------------------------------
+
+
+def test_only_preceding_hour_variables_move_one_hour_earlier():
+    hours = _hours("2024-06-01", 1)
+    weather = _weather(hours)
+    munich = weather[weather["location"] == "munich"].set_index("hour_utc")
+    result = ft.weather_features(weather)
+    ten, eleven = hours[10], hours[11]
+
+    assert result.loc[ten, "radiation_munich"] == munich.loc[eleven, "shortwave_radiation"]
+    at_ten = weather[weather["hour_utc"] == ten]
+    assert result.loc[ten, "temperature_2m"] == pytest.approx(at_ten["temperature_2m"].mean())
+    assert result.loc[ten, "cloud_cover"] == pytest.approx(at_ten["cloud_cover"].mean())
+
+
+def test_moved_radiation_agrees_with_the_sun_on_real_data():
+    # Real Munich forecast for 1 June 2024: once aligned, there is radiation
+    # only in hours where the sun is up.
+    payload = json.loads((FIXTURES_DIR / "open_meteo_previous_runs.json").read_text())
+    weather = om.parse_previous_runs(payload, LOCATIONS).rename(
+        columns={"timestamp_utc": "hour_utc"}
+    )
+    radiation = ft.weather_features(weather)["radiation_munich"]
+    elevation = ft.solar_features(radiation.index, LOCATIONS[:1])["solar_elevation"]
+    assert (elevation[radiation > 0] > 0).all()
+
+
+def test_mean_is_missing_if_one_location_is_missing():
+    hours = _hours("2024-06-01", 1)
+    weather = _weather(hours)
+    gap = (weather["location"] == "munich") & (weather["hour_utc"] == hours[5])
+    weather.loc[gap, "temperature_2m"] = np.nan
+    temperature = ft.weather_features(weather)["temperature_2m"]
+    assert temperature.isna().tolist() == [hour == 5 for hour in range(24)]
+
+
+# --- sun and calendar --------------------------------------------------------
+
+
+def test_sun_is_down_at_night_and_highest_around_noon():
+    solar = ft.solar_features(_hours("2024-06-21", 1), LOCATIONS)
+    assert solar["solar_elevation"].iloc[0] < 0
+    assert solar["clear_sky_radiation"].iloc[0] == 0
+    assert solar["solar_elevation"].idxmax().hour == 11  # 11:00-12:00 UTC
+    assert 60 < solar["solar_elevation"].max() < 66
+    assert 800 < solar["clear_sky_radiation"].max() < 1000
+
+
+def test_clear_sky_index_is_missing_when_the_sun_is_too_low():
+    hours = _hours("2024-06-05", 1)
+    result = ft.build_features(_weather(hours), _past(_hours("2024-06-01", 3)), LOCATIONS)
+    low_sun = result["clear_sky_radiation"] <= ft.MIN_CLEAR_SKY
+    assert low_sun.any()
+    assert result.loc[low_sun, "clear_sky_index"].isna().all()
+    assert result.loc[~low_sun, "clear_sky_index"].iloc[:-1].between(0, 1.5).all()
+
+
+def test_weekend_follows_the_german_calendar():
+    # Friday 7 June 2024, 22:00 UTC is already Saturday in Germany.
+    hours = pd.DatetimeIndex(["2024-06-07T21:00Z", "2024-06-07T22:00Z", "2024-06-09T22:00Z"])
+    assert ft.calendar_features(hours)["is_weekend"].tolist() == [0, 1, 0]
+
+
+# --- loading from DuckDB -----------------------------------------------------
+
+
+def test_load_model_data_joins_everything_and_drops_unusable_hours():
+    hours = _hours("2024-06-01", 12)
+    settings = load_settings()
+    weather = pd.concat(
+        [
+            _weather(hours).query("location == 'munich'").assign(location=loc.name)
+            for loc in settings.locations
+        ]
+    )
+    weather.loc[weather["hour_utc"] < hours[36], om.HOURLY_VARIABLES] = np.nan  # archive start
+
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone='UTC'")
+    _write_table(con, "weather_da", weather)
+    _write_table(con, "actuals", pd.DataFrame({"hour_utc": hours, "solar_mw": 500.0}))
+    month = pd.to_datetime(["2024-06-01"], utc=True)
+    _write_table(con, "capacity", pd.DataFrame({"month": month, "installed_mw": [1000.0]}))
+
+    data = ft.load_model_data(con)
+
+    assert (data[ft.TARGET] == 0.5).all()
+    # The first usable radiation value (12:00) covers 11:00-12:00, but
+    # temperature starts at 12:00. The last hour has no radiation.
+    assert data.index[0] == hours[36]
+    assert data.index[-1] == hours[-2]
