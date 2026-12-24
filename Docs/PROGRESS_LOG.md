@@ -34,7 +34,7 @@ _Last updated: 24 December 2026 (switched generation, forecast and capacity to S
 - [x] Fixed the month-caching bug: `ingest/_cache.py` is now the one month-by-month cache for both ingest modules (it replaces two copies of the same loop). 41 tests passing in total
 - [x] Day-ahead weather loaded locally: all 35 months (Jan 2024 – Nov 2026) cached on the development PC
 - [x] Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight filter, scoring on common hours, `walk_forward()`, and `python -m solarcast.evaluate` for the baseline results table. 50 tests passing in total
-- [x] `ingest/smard.py`: generation, official forecast and installed capacity from SMARD, the source used from now on. `power_source` in `config/settings.yaml` switches back to Energy-Charts
+- [x] `ingest/smard.py`: generation, official forecast and installed capacity from SMARD, the source used from now on. `power_source` in `config/settings.yaml` switches back to Energy-Charts. A full load from SMARD takes about 6 minutes; every quality check was clean, including all 6 clock-change days. 65 tests passing in total
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -65,11 +65,13 @@ _Last updated: 24 December 2026 (switched generation, forecast and capacity to S
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
+_SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month values: `python -m solarcast.evaluate`._
+
 | Model | Daylight MAE (MW) | nMAE | Skill vs persistence | Skill vs official |
 |---|---|---|---|---|
-| Persistence | – | – | – | – |
-| Seasonal naive | – | – | – | – |
-| Official forecast | – | – | – | – |
+| Persistence | 4,746 | 4.6% | 0 | −2.80 |
+| Seasonal naive | 4,504 | 4.4% | 0.05 | −2.60 |
+| Official forecast | 1,250 | 1.2% | 0.74 | 0 |
 | LightGBM | – | – | – | – |
 | LSTM / CNN-LSTM | – | – | – | – |
 
