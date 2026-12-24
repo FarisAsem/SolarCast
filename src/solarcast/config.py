@@ -30,6 +30,7 @@ class Location:
 @dataclass(frozen=True)
 class ApiConfig:
     energy_charts_base: str
+    smard_base: str
     open_meteo_forecast_base: str
     open_meteo_previous_runs_base: str
 
@@ -39,6 +40,7 @@ class Settings:
     country: str
     start_date: dt.date
     locations: tuple[Location, ...]
+    power_source: str  # "smard" or "energy_charts"
     api: ApiConfig
 
 
@@ -56,5 +58,6 @@ def load_settings(path: Path | str = DEFAULT_SETTINGS_PATH) -> Settings:
         country=raw["country"],
         start_date=dt.date.fromisoformat(raw["start_date"]),
         locations=locations,
+        power_source=raw["power_source"],
         api=api,
     )

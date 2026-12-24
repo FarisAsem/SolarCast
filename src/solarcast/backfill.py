@@ -21,7 +21,6 @@ from pathlib import Path
 
 from solarcast import storage
 from solarcast.config import Settings, load_settings
-from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import open_meteo as om
 from solarcast.ingest._cache import month_starts
 
@@ -55,10 +54,12 @@ def run_backfill(
     if not is_month_end(end):
         raise ValueError(f"end={end} must be the last day of a month (see module docstring)")
 
+    power = storage.power_source(settings)
+    name = settings.power_source
     plan = {
-        "energy_charts/actuals": uncached_months(ec.RAW_DIR / "actuals", start, end),
-        "energy_charts/official_forecast": uncached_months(
-            ec.RAW_DIR / "official_forecast", start, end
+        f"{name}/actuals": uncached_months(power.RAW_DIR / "actuals", start, end),
+        f"{name}/official_forecast": uncached_months(
+            power.RAW_DIR / "official_forecast", start, end
         ),
         "open_meteo/previous_runs": uncached_months(om.RAW_DIR / "previous_runs", start, end),
     }
@@ -66,12 +67,14 @@ def run_backfill(
     for source, months in plan.items():
         print(f"  {source}: {len(months)} month(s) to fetch")
 
-    print("Fetching Energy-Charts actuals ...")
-    ec.fetch_range_chunked(ec.fetch_actuals, "actuals", start, end, settings)
-    print("Fetching Energy-Charts official day-ahead forecast ...")
-    ec.fetch_range_chunked(ec.fetch_official_forecast, "official_forecast", start, end, settings)
-    print("Fetching Energy-Charts installed capacity ...")
-    ec.fetch_and_cache_capacity(settings)
+    print(f"Fetching actual generation ({name}) ...")
+    power.fetch_range_chunked(power.fetch_actuals, "actuals", start, end, settings)
+    print(f"Fetching official day-ahead forecast ({name}) ...")
+    power.fetch_range_chunked(
+        power.fetch_official_forecast, "official_forecast", start, end, settings
+    )
+    print(f"Fetching installed capacity ({name}) ...")
+    power.fetch_and_cache_capacity(settings)
     print("Fetching Open-Meteo day-ahead weather ...")
     om.fetch_range_chunked(settings.locations, start, end, settings)
 

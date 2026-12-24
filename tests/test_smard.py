@@ -1,0 +1,117 @@
+"""Tests for the SMARD client. Fixtures are real files saved on 2026-12-24; no live calls."""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from solarcast import storage
+from solarcast.config import load_settings
+from solarcast.ingest import energy_charts as ec
+from solarcast.ingest import smard
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+WEEK_FILE = "smard_actuals_week_2024-03-25.json"  # Mon 25 - Sun 31 Mar 2024, DST switch on Sunday
+
+
+def _load(name: str) -> dict:
+    return json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def requested(monkeypatch) -> list[str]:
+    """Replace the network with the saved week (other weeks are empty).
+
+    Returns the list of requested URLs.
+    """
+    urls = []
+
+    def fake_get(url, params):
+        urls.append(url)
+        is_saved_week = url.endswith("_1711321200000.json")
+        return _load(WEEK_FILE) if is_saved_week else {"series": []}
+
+    monkeypatch.setattr(smard, "get_with_retry", fake_get)
+    monkeypatch.setattr(smard, "SLEEP_BETWEEN_CALLS_SECONDS", 0)
+    return urls
+
+
+def test_fetch_uses_the_week_file_that_contains_the_day(requested):
+    smard.fetch_actuals(dt.date(2024, 3, 27), dt.date(2024, 3, 27))
+    # Monday 2024-03-25 00:00 Berlin = 2024-03-24 23:00 UTC
+    assert requested == [
+        "https://www.smard.de/app/chart_data/4068/DE/4068_DE_hour_1711321200000.json"
+    ]
+
+
+def test_fetch_downloads_every_overlapping_week(requested):
+    smard.fetch_official_forecast(dt.date(2024, 3, 1), dt.date(2024, 3, 31))
+    assert len(requested) == 5  # weeks starting 26 Feb, 4, 11, 18 and 25 March
+    assert all("/125/DE/125_DE_hour_" in url for url in requested)
+
+
+def test_fetch_keeps_only_the_requested_german_days(requested):
+    payload = smard.fetch_actuals(dt.date(2024, 3, 30), dt.date(2024, 3, 31))
+    df = smard.parse_production_series(payload)
+
+    # Sunday has only 23 hours in Germany, but in UTC there is no gap.
+    assert len(df) == 24 + 23
+    assert df["timestamp_utc"].iloc[0] == pd.Timestamp("2024-03-29T23:00Z")
+    assert df["timestamp_utc"].iloc[-1] == pd.Timestamp("2024-03-31T21:00Z")
+    assert df["timestamp_utc"].diff().dropna().eq(pd.Timedelta(hours=1)).all()
+
+
+def test_parse_series_turns_null_into_nan():
+    df = smard.parse_production_series({"series": [[1711321200000, None]]})
+    assert df["value_mw"].dtype == "float64"
+    assert df["value_mw"].isna().all()
+
+
+def test_parse_capacity_reads_months_in_german_time():
+    df = smard.parse_installed_capacity(_load("smard_capacity_2024.json"))
+    assert df["month"].tolist() == list(
+        pd.date_range("2024-01-01", periods=12, freq="MS", tz="UTC")
+    )
+    assert (df["installed_mw"] == 76601.0).all()
+
+
+def test_load_actuals_from_smard_cache(tmp_path, monkeypatch, requested):
+    monkeypatch.setattr(smard, "RAW_DIR", tmp_path)
+    smard.fetch_range_chunked(
+        smard.fetch_actuals, "actuals", dt.date(2024, 3, 25), dt.date(2024, 3, 31)
+    )
+    settings = dataclasses.replace(load_settings(), power_source="smard")
+    hourly, report = storage.load_actuals(settings)
+
+    assert hourly["solar_mw"].max() > 10_000  # a real spring week, in MW
+    assert report.null_hours == report.missing_hours == report.duplicate_timestamps == 0
+
+
+def test_power_source_selects_the_module():
+    settings = load_settings()
+    assert storage.power_source(dataclasses.replace(settings, power_source="smard")) is smard
+    assert storage.power_source(dataclasses.replace(settings, power_source="energy_charts")) is ec
+    with pytest.raises(ValueError, match="power_source"):
+        storage.power_source(dataclasses.replace(settings, power_source="smrad"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "RAW_DIR",
+        "fetch_actuals",
+        "fetch_official_forecast",
+        "fetch_and_cache_capacity",
+        "fetch_range_chunked",
+        "parse_production_series",
+        "parse_forecast_series",
+        "parse_installed_capacity",
+    ],
+)
+def test_both_sources_offer_the_same_functions(name):
+    assert hasattr(smard, name) and hasattr(ec, name)

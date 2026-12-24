@@ -2,7 +2,7 @@
 
 1. Persistence:     tomorrow's hour h = the last full day's hour h.
 2. Seasonal naive:  tomorrow's hour h = mean of hour h over the last 7 full days.
-3. Official:        Energy-Charts' day-ahead solar forecast (already in DuckDB).
+3. Official:        the grid operators' day-ahead solar forecast (already in DuckDB).
 
 Leakage rule (hard rule 3): a forecast for target day D is made
 at ~08:00 UTC on D-1. At that moment D-1 is only 8 hours old, so the last

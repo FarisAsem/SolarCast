@@ -1,13 +1,13 @@
 """Raw cached JSON -> clean, UTC-hourly DuckDB tables.
 
-Reads whatever is already cached under data/raw/ (see ingest/energy_charts.py
-and ingest/open_meteo.py -- this module does no fetching itself), cleans it,
+Reads whatever is already cached under data/raw/ (see the ingest/ modules --
+this module does no fetching itself), cleans it,
 aggregates sub-hourly series to hourly means, runs data-quality checks, and
 writes four tables to data/processed/solarcast.duckdb:
 
-- actuals(hour_utc, solar_mw)              -- national, from /public_power
-- official_forecast(hour_utc, solar_mw)    -- national, from /public_power_forecast
-- capacity(month, installed_mw)            -- national installed PV (DC), monthly
+- actuals(hour_utc, solar_mw)              -- national, from settings.power_source
+- official_forecast(hour_utc, solar_mw)    -- national, from settings.power_source
+- capacity(month, installed_mw)            -- national installed PV, monthly
 - weather_da(location, hour_utc, ...)      -- per-location day-ahead weather
 
 Everything is stored in UTC (hard rule 1); convert to Europe/Berlin only for
@@ -20,6 +20,7 @@ import datetime as dt
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 
 import duckdb
 import pandas as pd
@@ -27,6 +28,7 @@ import pandas as pd
 from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import open_meteo as om
+from solarcast.ingest import smard
 
 DB_PATH = REPO_ROOT / "data" / "processed" / "solarcast.duckdb"
 
@@ -83,6 +85,14 @@ class QualityReport:
         ]
         lines += [f"  note: {note}" for note in self.notes]
         return "\n".join(lines)
+
+
+def power_source(settings: Settings) -> ModuleType:
+    """The ingest module that settings.power_source names (same functions in both)."""
+    sources = {"smard": smard, "energy_charts": ec}
+    if settings.power_source not in sources:
+        raise ValueError(f"power_source must be one of {sorted(sources)}")
+    return sources[settings.power_source]
 
 
 def _iter_cached_json(dir_path: Path) -> list[dict]:
@@ -213,11 +223,11 @@ def _hourly_report(table: str, hourly: pd.DataFrame, n_dupe: int, n_neg: int) ->
 
 
 def load_actuals(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
-    """Cached /public_power responses -> hourly [hour_utc, solar_mw]."""
-    settings = settings or load_settings()
-    payloads = _iter_cached_json(ec.RAW_DIR / "actuals")
-    frames = [ec.parse_production_series(p, "Solar") for p in payloads]
-    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_production_series({})
+    """Cached actual generation -> hourly [hour_utc, solar_mw]."""
+    source = power_source(settings or load_settings())
+    payloads = _iter_cached_json(source.RAW_DIR / "actuals")
+    frames = [source.parse_production_series(p) for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else source.parse_production_series({})
 
     raw, n_dupe = _dedupe(raw, ["timestamp_utc"])
     hourly = _resample_hourly_mean(raw, "timestamp_utc", "value_mw").rename(
@@ -228,11 +238,11 @@ def load_actuals(settings: Settings | None = None) -> tuple[pd.DataFrame, Qualit
 
 
 def load_official_forecast(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
-    """Cached /public_power_forecast responses -> hourly [hour_utc, solar_mw]."""
-    settings = settings or load_settings()
-    payloads = _iter_cached_json(ec.RAW_DIR / "official_forecast")
-    frames = [ec.parse_forecast_series(p) for p in payloads]
-    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_forecast_series({})
+    """Cached official day-ahead forecast -> hourly [hour_utc, solar_mw]."""
+    source = power_source(settings or load_settings())
+    payloads = _iter_cached_json(source.RAW_DIR / "official_forecast")
+    frames = [source.parse_forecast_series(p) for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else source.parse_forecast_series({})
 
     raw, n_dupe = _dedupe(raw, ["timestamp_utc"])
     hourly = _resample_hourly_mean(raw, "timestamp_utc", "value_mw").rename(
@@ -243,15 +253,15 @@ def load_official_forecast(settings: Settings | None = None) -> tuple[pd.DataFra
 
 
 def load_capacity(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
-    """Cached /installed_power responses -> monthly [month, installed_mw].
+    """Cached installed capacity -> monthly [month, installed_mw].
 
     Already monthly (no sub-hourly resampling needed); "missing hours" isn't
     meaningful here, so that check is skipped and noted.
     """
-    settings = settings or load_settings()
-    payloads = _iter_cached_json(ec.RAW_DIR / "capacity")
-    frames = [ec.parse_installed_capacity(p) for p in payloads]
-    raw = pd.concat(frames, ignore_index=True) if frames else ec.parse_installed_capacity({})
+    source = power_source(settings or load_settings())
+    payloads = _iter_cached_json(source.RAW_DIR / "capacity")
+    frames = [source.parse_installed_capacity(p) for p in payloads]
+    raw = pd.concat(frames, ignore_index=True) if frames else source.parse_installed_capacity({})
 
     monthly, n_dupe = _dedupe(raw, ["month"])
     monthly = monthly.sort_values("month").reset_index(drop=True)

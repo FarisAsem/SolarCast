@@ -45,7 +45,14 @@ locations:
     lat: 54.3233
     lon: 10.1228
 
+# Where generation, the official forecast and installed capacity come from:
+# "smard" or "energy_charts". Never mix them: their generation differs by 6.7%
+# on the one day compared (see ingest/smard.py). After changing this, rerun
+# python -m solarcast.backfill to rebuild the database from the other source.
+power_source: smard
+
 api:
   energy_charts_base: https://api.energy-charts.info
+  smard_base: https://www.smard.de/app/chart_data
   open_meteo_forecast_base: https://api.open-meteo.com/v1/forecast
   open_meteo_previous_runs_base: https://previous-runs-api.open-meteo.com/v1/forecast
