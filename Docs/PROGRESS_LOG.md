@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 11 September 2026 (Phase 1 modules complete)_
+_Last updated: 24 December 2026 (month-caching bug fixed; full backfill still to run)_
 
 ## Current status
 - **Phase:** 1 – Data pipeline (14–20 Sep), started early
@@ -27,6 +27,11 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 - [x] `ingest/open_meteo.py`: day-ahead (`_previous_day1`) weather for all 10 locations batched into one call per month, plus a live-forecast fetch for the future daily pipeline
 - [x] `storage.py`: raw cache → clean, UTC-hourly DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`) with a `QualityReport` per table (duplicates, missing hours, negative values clipped) and a `connect()` helper that forces the DuckDB session to UTC
 - [x] `tests/test_ingest.py`: 12 tests against real (captured, not synthetic) fixtures — all passing, no live calls in the tests themselves
+- [x] `storage.py` quality checks completed per the Phase 1 plan: null hours, interior UTC days ≠ 24 rows, and a DST-day spot check (one report line per Europe/Berlin DST-switch day). Fixed a bug where resampling hid gaps (see decisions). 19 tests passing
+- [x] Parsers in `energy_charts.py`/`open_meteo.py` now always return float64 values (an all-null chunk used to come back as object dtype)
+- [x] `python -m solarcast.backfill`: one command that fetches every source for complete months (start_date → end of last month) and builds DuckDB, printing the quality reports. Safe to stop and re-run (5 tests)
+- [x] Phase 2: `baselines.py`: persistence, seasonal naive, official forecast loader, and `build_baseline_frame()` (one row per hour: actual + 3 baselines, the input for `evaluate.py`). 9 tests, including a leakage test. 33 tests passing in total
+- [x] Fixed the month-caching bug: `ingest/_cache.py` is now the one month-by-month cache for both ingest modules (it replaces two copies of the same loop). 41 tests passing in total
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -41,6 +46,14 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 | 11 Sep 2026 | Installed capacity uses `/installed_power`'s "Solar DC" series, converted GW→MW | Live-verified: no plain "Solar" series exists (split DC/AC); DC (nameplate/module) is the usual meaning of "installed PV capacity"; values come back in GW, everything else in the DB is MW |
 | 11 Sep 2026 | Dropped `cloud_cover_low/mid/high` and `snow_depth` from the weather feature list | Live-verified: always null at the `_previous_day1` lead on this API — not part of the archived model output for that lead time, so they'd just be dead columns |
 | 11 Sep 2026 | DuckDB connections in `storage.py` explicitly `SET TimeZone='UTC'` | DuckDB otherwise defaults a session's display timezone to the OS setting — values were still stored correctly, but would *display* shifted, undermining hard rule 1 for anyone querying the DB directly |
+| 6 Nov 2026 | Added `null_hours` to `QualityReport`, separate from `missing_hours` | Bug: `_resample_hourly_mean` fills gaps in the 15-min series with NaN rows, so the grid-based missing-hours check always reported 0. Gaps now show up as null hours (regression test added) |
+| 6 Nov 2026 | Per-day check ignores the first and last day of each series | Energy-Charts reads `start`/`end` as inclusive **Europe/Berlin** days (fixture `start=end=2024-06-01` spans 2024-05-31 22:00Z → 2024-06-01 21:45Z), so a backfill's first UTC day starts at 22:00/23:00Z, and "today" is in progress. Interior UTC days must have exactly 24 rows (UTC has no DST) |
+| 6 Nov 2026 | DST-switch days found from the Berlin UTC offset, not hardcoded | Simpler to explain and can't be wrong about "last Sunday of March/October" edge cases |
+| 6 Nov 2026 | Backfill fetches complete months only; `--end` must be a month's last day | `fetch_range_chunked` caches one file per month and never refetches it, so a month cached while still running would stay cut off forever |
+| 6 Nov 2026 | Naive baselines look back from **D-2**, not D-1: persistence = D-2, seasonal naive = mean of D-8…D-2 | Forecast is made at ~08:00 UTC on D-1 (hard rule 3), when the last *complete* day is D-2. Using D-1 would give the baselines data our model can't have. A test checks that changing D-1/D actuals doesn't change the forecast for D |
+| 6 Nov 2026 | Baselines match hours in UTC and work in MW | The sun follows UTC, not the Berlin wall clock (which jumps at DST); capacity growth over a 2–8-day lookback is negligible |
+| 24 Dec 2026 | An incomplete month is cached as `<YYYY-MM>.partial.json` and refetched on every run; only a complete month becomes `<YYYY-MM>.json` | The current month used to be cached as final and stayed cut off. This is the one exception to "never refetch cached data" (hard rule 7), and it costs one call per source per run |
+| 24 Dec 2026 | A month becomes final 3 days after it ends (`SETTLE_DAYS`) | Hours published late would otherwise be frozen as nulls. 3 days is a cautious guess, not an API guarantee |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
@@ -57,7 +70,14 @@ _Last updated: 11 September 2026 (Phase 1 modules complete)_
 - `.github/workflows/` needs the GitHub token's `workflow` scope added before Phase 5 (`gh auth refresh -h github.com -s workflow`).
 - Full historical backfill (2024-01-20 → today) not yet run — waiting on go-ahead since it makes many real, rate-limited calls to Energy-Charts and will take a while. `data/raw/` currently only has small test-sized caches (a couple of months) from building/verifying the ingest modules.
 
+- DST behaviour of the raw Energy-Charts data not yet checked against a real DST day: the test machine's network blocks `api.energy-charts.info`. The `DST day …` lines in the `actuals`/`official_forecast` quality reports will answer this once the backfill runs locally.
+- The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
+
+- **Old local cache files:** anything in `data/raw/` from before 24 Dec 2026 may hold cut-off months saved as if they were final (the fix can't tell them apart), and `capacity/all.json` stops at the month it was fetched. Delete `data/raw/` once before the full backfill.
+- **Capacity is never refreshed:** `fetch_and_cache_capacity()` keeps its first download until the file is deleted by hand. Fine for the backfill, but the daily pipeline (Phase 5) needs a refresh rule.
+- **Official forecast timing, unverified:** we don't yet know when Energy-Charts' day-ahead solar forecast is issued. If it's after our 08:00 UTC cutoff on D-1 (TSO day-ahead forecasts are often published in the afternoon), it has newer information than our model. That doesn't make it an unfair benchmark, but the README should say so. Check the Energy-Charts docs / methodology page.
+
 ## Next 3 tasks
-1. Run the full historical backfill once approved: `fetch_range_chunked` for all four Energy-Charts/Open-Meteo sources from `settings.start_date` to today, then `storage.build_database()`
-2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`) — daily profile by season, generation vs irradiance, capacity growth/capacity factor over time
-3. Phase 2: `evaluate.py` + `baselines.py` (persistence, seasonal naive)
+1. Delete `data/raw/` once (see open issues), run `python -m solarcast.backfill`, read the quality reports (including the `DST day …` lines), and note anything flagged here
+2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation
+3. Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight mask, walk-forward by month. Its input is `baselines.build_baseline_frame(con)`. Then the baseline results table (per month + overall)
