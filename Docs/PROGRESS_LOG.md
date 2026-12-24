@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (month-caching bug fixed; full backfill still to run)_
+_Last updated: 24 December 2026 (`evaluate.py` written; full backfill waiting on an Energy-Charts outage)_
 
 ## Current status
 - **Phase:** 1 – Data pipeline (14–20 Sep), started early
@@ -32,6 +32,8 @@ _Last updated: 24 December 2026 (month-caching bug fixed; full backfill still to
 - [x] `python -m solarcast.backfill`: one command that fetches every source for complete months (start_date → end of last month) and builds DuckDB, printing the quality reports. Safe to stop and re-run (5 tests)
 - [x] Phase 2: `baselines.py`: persistence, seasonal naive, official forecast loader, and `build_baseline_frame()` (one row per hour: actual + 3 baselines, the input for `evaluate.py`). 9 tests, including a leakage test. 33 tests passing in total
 - [x] Fixed the month-caching bug: `ingest/_cache.py` is now the one month-by-month cache for both ingest modules (it replaces two copies of the same loop). 41 tests passing in total
+- [x] Day-ahead weather loaded locally: all 35 months (Jan 2024 – Nov 2026) cached on the development PC
+- [x] Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight filter, scoring on common hours, `walk_forward()`, and `python -m solarcast.evaluate` for the baseline results table. 50 tests passing in total
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -54,6 +56,9 @@ _Last updated: 24 December 2026 (month-caching bug fixed; full backfill still to
 | 6 Nov 2026 | Baselines match hours in UTC and work in MW | The sun follows UTC, not the Berlin wall clock (which jumps at DST); capacity growth over a 2–8-day lookback is negligible |
 | 24 Dec 2026 | An incomplete month is cached as `<YYYY-MM>.partial.json` and refetched on every run; only a complete month becomes `<YYYY-MM>.json` | The current month used to be cached as final and stayed cut off. This is the one exception to "never refetch cached data" (hard rule 7), and it costs one call per source per run |
 | 24 Dec 2026 | A month becomes final 3 days after it ends (`SETTLE_DAYS`) | Hours published late would otherwise be frozen as nulls. 3 days is a cautious guess, not an API guarantee |
+| 24 Dec 2026 | Daylight = sun above the horizon at the middle of the hour at any of the 10 locations | Based on sun position, not `actual > 0`, so the values being scored don't decide which hours count. On the real 1 June 2024 sample it matches the hours with generation (5 MW left out, against a 22,500 MW peak) |
+| 24 Dec 2026 | Every forecast is scored on the same hours; an hour missing from any of them is dropped for all | pandas skips NaN when averaging, so forecasts could otherwise be scored on different hours without anyone noticing |
+| 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
@@ -73,11 +78,12 @@ _Last updated: 24 December 2026 (month-caching bug fixed; full backfill still to
 - DST behaviour of the raw Energy-Charts data not yet checked against a real DST day: the test machine's network blocks `api.energy-charts.info`. The `DST day …` lines in the `actuals`/`official_forecast` quality reports will answer this once the backfill runs locally.
 - The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
 
-- **Old local cache files:** anything in `data/raw/` from before 24 Dec 2026 may hold cut-off months saved as if they were final (the fix can't tell them apart), and `capacity/all.json` stops at the month it was fetched. Delete `data/raw/` once before the full backfill.
 - **Capacity is never refreshed:** `fetch_and_cache_capacity()` keeps its first download until the file is deleted by hand. Fine for the backfill, but the daily pipeline (Phase 5) needs a refresh rule.
+- **Weather is probably shifted by one hour against generation (important for `features.py`):** Energy-Charts timestamps mark the *start* of the hour, but Open-Meteo radiation appears to be the average of the *preceding* hour, so its 19:00 value covers 18:00–19:00. Evidence: Munich on 1 June 2024 still shows radiation at 19:00 although the sun sets at about 19:05 UTC. Confirm in the Open-Meteo docs ("Valid time" column), then shift radiation back by one hour when joining.
+- **Energy-Charts outage:** the whole API returned 503 on 24 Dec 2026, so the backfill stopped at its first request. Rerun `python -m solarcast.backfill` when it's back. Do **not** delete `data/raw/` again.
 - **Official forecast timing, unverified:** we don't yet know when Energy-Charts' day-ahead solar forecast is issued. If it's after our 08:00 UTC cutoff on D-1 (TSO day-ahead forecasts are often published in the afternoon), it has newer information than our model. That doesn't make it an unfair benchmark, but the README should say so. Check the Energy-Charts docs / methodology page.
 
 ## Next 3 tasks
-1. Delete `data/raw/` once (see open issues), run `python -m solarcast.backfill`, read the quality reports (including the `DST day …` lines), and note anything flagged here
-2. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation
-3. Phase 2: `evaluate.py`: MAE/RMSE/nMAE/skill, daylight mask, walk-forward by month. Its input is `baselines.build_baseline_frame(con)`. Then the baseline results table (per month + overall)
+1. When Energy-Charts is back, run `python -m solarcast.backfill`, read the quality reports (including the `DST day …` lines), and note anything flagged here
+2. Run `python -m solarcast.evaluate`, copy the baseline results into "Results so far", and check that they make sense
+3. Phase 2: EDA notebook (`notebooks/01_eda.ipynb`): daily profile by season, generation vs irradiance, capacity growth / capacity factor over time, correlation of each location's irradiance with national generation
