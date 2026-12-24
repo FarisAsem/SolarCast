@@ -5,13 +5,12 @@ Run locally (not in CI) with:
     python -m solarcast.backfill            # settings.start_date -> end of last month
     python -m solarcast.backfill --end 2025-06-30   # must be a month's last day
 
-Only *complete* calendar months are fetched. fetch_range_chunked caches one
-file per month and never refetches it (hard rule 7), so caching a month
-that is still in progress would freeze it at whatever day it was fetched
-on. Keeping the current month for the daily pipeline (Phase 5) avoids that.
+Only *complete* calendar months are fetched, so the training history has a
+fixed, reproducible end. The current month is the daily pipeline's job
+(Phase 5); ingest/_cache.py refreshes it on every run.
 
-Safe to stop and re-run: already-cached months are skipped, so a re-run
-only makes the calls that are still missing.
+Safe to stop and re-run: final months are skipped, so a re-run only makes
+the calls that are still missing.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from solarcast import storage
 from solarcast.config import Settings, load_settings
 from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import open_meteo as om
+from solarcast.ingest._cache import month_starts
 
 
 def last_complete_month_end(today: dt.date) -> dt.date:
@@ -37,10 +37,10 @@ def is_month_end(day: dt.date) -> bool:
 
 
 def uncached_months(cache_dir: Path, start: dt.date, end: dt.date) -> list[dt.date]:
-    """Month starts in [start, end] with no <YYYY-MM>.json in cache_dir yet."""
+    """Month starts in [start, end] with no final <YYYY-MM>.json in cache_dir yet."""
     return [
         month
-        for month in ec._month_starts(start, end)
+        for month in month_starts(start, end)
         if not (cache_dir / f"{month:%Y-%m}.json").exists()
     ]
 
@@ -99,8 +99,8 @@ def main() -> None:
         parser.error(f"--end {end} must be the last day of a month.")
     if end > latest_allowed:
         parser.error(
-            f"--end {end} is inside the current month; only complete months can be "
-            f"cached (latest allowed: {latest_allowed})."
+            f"--end {end} is inside the current month; only complete months are "
+            f"backfilled (latest allowed: {latest_allowed})."
         )
     run_backfill(end)
 

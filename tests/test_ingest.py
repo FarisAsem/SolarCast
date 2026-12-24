@@ -85,11 +85,6 @@ def test_parse_installed_capacity_converts_gw_to_mw():
     assert df["installed_mw"].iloc[-1] >= df["installed_mw"].iloc[0]
 
 
-def test_month_starts_spans_partial_months():
-    months = ec._month_starts(dt.date(2024, 1, 15), dt.date(2024, 3, 3))
-    assert months == [dt.date(2024, 1, 1), dt.date(2024, 2, 1), dt.date(2024, 3, 1)]
-
-
 # --- open_meteo.py -----------------------------------------------------------
 
 

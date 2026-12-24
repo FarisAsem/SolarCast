@@ -6,7 +6,7 @@ guess API parameters).
 
 Energy-Charts has strict rate limits, so every fetch here:
 - is cached to disk (data/raw/energy_charts/<kind>/<YYYY-MM>.json) and never
-  re-requested once cached,
+  re-requested once the month is complete (see ingest/_cache.py),
 - is chunked month-by-month via fetch_range_chunked,
 - retries with backoff and sleeps briefly between calls.
 
@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
 from solarcast.config import REPO_ROOT, Settings, load_settings
+from solarcast.ingest._cache import fetch_months
 from solarcast.ingest._http import get_with_retry
 
 RAW_DIR = REPO_ROOT / "data" / "raw" / "energy_charts"
@@ -97,23 +97,6 @@ def fetch_and_cache_capacity(settings: Settings | None = None) -> Path:
     return cache_path
 
 
-def _month_starts(start_date: dt.date, end_date: dt.date) -> list[dt.date]:
-    """First-of-month dates from start_date's month through end_date's month."""
-    months = []
-    current = start_date.replace(day=1)
-    while current <= end_date:
-        months.append(current)
-        year, month = current.year, current.month
-        current = dt.date(year + (month // 12), (month % 12) + 1, 1)
-    return months
-
-
-def _month_end(month_start: dt.date, overall_end: dt.date) -> dt.date:
-    year, month = month_start.year, month_start.month
-    next_month = dt.date(year + (month // 12), (month % 12) + 1, 1)
-    return min(next_month - dt.timedelta(days=1), overall_end)
-
-
 def fetch_range_chunked(
     fetch_fn: Callable[[dt.date, dt.date, Settings], dict],
     kind: str,
@@ -123,28 +106,18 @@ def fetch_range_chunked(
 ) -> list[Path]:
     """Fetch [start_date, end_date] one calendar month at a time, caching each.
 
-    Skips months whose cache file already exists on disk (hard rule 7: never
-    refetch cached data). Returns the list of cache file paths for the range
-    (whether freshly fetched or already cached).
+    Complete months are fetched once and never again (hard rule 7); a month
+    that is still incomplete is refreshed on every run (see ingest/_cache.py).
+    Returns the list of cache file paths for the range.
     """
     settings = settings or load_settings()
-    out_dir = RAW_DIR / kind
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    paths: list[Path] = []
-    for month_start in _month_starts(start_date, end_date):
-        month_end = _month_end(month_start, end_date)
-        cache_path = out_dir / f"{month_start:%Y-%m}.json"
-        paths.append(cache_path)
-
-        if cache_path.exists():
-            continue
-
-        payload = fetch_fn(month_start, month_end, settings)
-        cache_path.write_text(json.dumps(payload), encoding="utf-8")
-        time.sleep(SLEEP_BETWEEN_CALLS_SECONDS)
-
-    return paths
+    return fetch_months(
+        lambda first, last: fetch_fn(first, last, settings),
+        RAW_DIR / kind,
+        start_date,
+        end_date,
+        SLEEP_BETWEEN_CALLS_SECONDS,
+    )
 
 
 def parse_production_series(payload: dict, production_type: str = "Solar") -> pd.DataFrame:
