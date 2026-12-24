@@ -85,7 +85,8 @@ def test_only_preceding_hour_variables_move_one_hour_earlier():
     assert result.loc[ten, "cloud_cover"] == pytest.approx(at_ten["cloud_cover"].mean())
 
 
-def test_moved_radiation_agrees_with_the_sun_on_real_data():
+def test_moved_radiation_agrees_with_the_sun_on_real_data(monkeypatch):
+    monkeypatch.setattr(om, "LEAD_DAYS", 1)  # the saved real sample has 24-hour forecasts
     # Real Munich forecast for 1 June 2024: once aligned, there is radiation
     # only in hours where the sun is up.
     payload = json.loads((FIXTURES_DIR / "open_meteo_previous_runs.json").read_text())

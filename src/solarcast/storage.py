@@ -278,13 +278,13 @@ def load_capacity(settings: Settings | None = None) -> tuple[pd.DataFrame, Quali
 
 
 def load_weather_da(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
-    """Cached day-ahead weather responses -> hourly [location, hour_utc, ...].
+    """Cached weather forecast responses -> hourly [location, hour_utc, ...].
 
     Already hourly at source (Open-Meteo), so no resampling -- just dedupe,
     sort, and quality-check per location.
     """
     settings = settings or load_settings()
-    payloads = _iter_cached_json(om.RAW_DIR / "previous_runs")
+    payloads = _iter_cached_json(om.RAW_DIR / om.CACHE_FOLDER)
     frames = [om.parse_previous_runs(payload, settings.locations) for payload in payloads]
     raw = (
         pd.concat(frames, ignore_index=True)

@@ -43,7 +43,7 @@ SolarCast DE predicts **how much solar power Germany will feed into the public g
 | Source | What we use | Access | License |
 |---|---|---|---|
 | **Energy-Charts API** (Fraunhofer ISE) — `https://api.energy-charts.info` | Actual solar generation (`/public_power`), official solar forecast (`/public_power_forecast`, `production_type=solar`, `forecast_type=day-ahead`), installed capacity (`/installed_power`, `time_step=monthly`), later: day-ahead prices (`/price?bzn=DE-LU`) | No key. Stricter rate limits since v1.5 (Oct 2025) — **cache everything locally, fetch in monthly chunks, pause between calls** | CC BY 4.0, attribution to Energy-Charts.info required. DE-LU prices: CC BY 4.0 from Bundesnetzagentur / SMARD.de |
-| **Open-Meteo Previous Runs API** | **True day-ahead weather forecasts** (fixed lead time of 1 day), available from **January 2024**. This is the leakage-free training input. | No key. Free for non-commercial use (up to 10,000 calls/day) | CC BY 4.0 |
+| **Open-Meteo Previous Runs API** | **True weather forecasts** (fixed lead time; we use 2 days, because 1 day is partly newer than our 08:00 UTC cutoff), available from **January 2024**. This is the leakage-free training input. | No key. Free for non-commercial use (up to 10,000 calls/day) | CC BY 4.0 |
 | **Open-Meteo Forecast API** | Tomorrow's weather forecast for the live daily pipeline | No key | CC BY 4.0 |
 | **Open-Meteo Historical Forecast API** (optional) | Longer history (~2022+), but it stitches the *first hours* of each run, so it is closer to "nowcast" than a true day-ahead forecast. Only use for pre-training / experiments, and document it. | No key | CC BY 4.0 |
 | **SMARD** (Bundesnetzagentur) (optional) | Cross-check of generation data | Download / unofficial API | CC BY 4.0 |
@@ -56,7 +56,7 @@ SolarCast DE predicts **how much solar power Germany will feed into the public g
 - Energy-Charts German generation data may come at 15-minute resolution; we aggregate to hourly for V1.
 
 ### Training window
-- **Jan 2024 → today** (~2.7 years) using Previous Runs API (day-1 lead). That's enough to cover multiple full seasonal cycles.
+- **Jan 2024 → today** (~2.7 years) using Previous Runs API (48-hour lead). That's enough to cover multiple full seasonal cycles.
 
 ### Locations
 - ~10 points spread over Germany, weighted toward the south and east where PV is concentrated: e.g. Munich, Nuremberg, Augsburg/Regensburg (Bavaria), Stuttgart, Freiburg (Baden-Württemberg), Leipzig (Saxony), Cottbus/Berlin area (Brandenburg), Hanover (Lower Saxony), Cologne/Münster (NRW), Kiel/Hamburg (north).
@@ -225,7 +225,7 @@ solarcast-de/
 
 ## 8. Critical pitfalls (read before coding)
 
-1. **Data leakage (the big one).** Training inputs must be weather *forecasts* issued the day before, not observed weather. Using observed weather makes results look far better than reality. That's why we use the Open-Meteo **Previous Runs API** (day-1 lead). If any part uses stitched / near-analysis data, say so clearly in the README.
+1. **Data leakage (the big one).** Training inputs must be weather *forecasts* issued the day before, not observed weather. Using observed weather makes results look far better than reality. That's why we use the Open-Meteo **Previous Runs API** (48-hour lead). If any part uses stitched / near-analysis data, say so clearly in the README.
 2. **Time zones and DST.** Store everything in **UTC**. Convert only for display (Europe/Berlin). DST days have 23 or 25 local hours; UTC avoids that mess.
 3. **Resolution mismatch.** Generation may be 15-minute, weather hourly. Aggregate generation to hourly means (MW) consistently, and document the choice.
 4. **Capacity growth.** Without normalizing by capacity, the model underestimates the future. Use capacity factor.
@@ -268,7 +268,7 @@ solarcast-de/
 ### Phase 1: Data pipeline
 - [ ] `config/settings.yaml`: locations (name, lat, lon), start date `2024-01-01`, API base URLs
 - [ ] `ingest/energy_charts.py`: functions for actuals, official day-ahead solar forecast, monthly installed capacity; monthly chunking, caching to `data/raw/`, retry with backoff
-- [ ] `ingest/open_meteo.py`: Previous Runs API (day-1 lead) for all locations; live Forecast API for tomorrow
+- [ ] `ingest/open_meteo.py`: Previous Runs API (48-hour lead) for all locations; live Forecast API for tomorrow
 - [ ] `storage.py`: load raw → clean → UTC hourly → write DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`)
 - [ ] Data quality checks: missing hours, duplicates, negative values, DST days, row counts per day (should be 24)
 - [ ] `tests/test_ingest.py` (parsing logic with saved sample responses, no live calls in tests)

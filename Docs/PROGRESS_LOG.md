@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (EDA notebook and features.py written; weather lead time to decide)_
+_Last updated: 24 December 2026 (EDA notebook and features.py written; weather switched to 48-hour forecasts)_
 
 ## Current status
 - **Phase:** 2 – EDA + baselines
@@ -65,6 +65,7 @@ _Last updated: 24 December 2026 (EDA notebook and features.py written; weather l
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 24 Dec 2026 | Training weather = forecasts made **48 hours** before (`_previous_day2`), replacing `_previous_day1` | Open-Meteo defines `_previous_day1` as predicted 24 hours before the valid time, so the values for D after 08:00 UTC are newer than our cutoff on D-1 (leakage). 48 hours is always old enough. The cost: results look slightly worse than with the forecast we would really have |
 | 24 Dec 2026 | Radiation and snowfall must be moved **one hour earlier** before joining with generation; cloud cover and temperature stay | Open-Meteo's docs give radiation as the mean, and snowfall as the sum, of the *preceding* hour, while SMARD labels the start of the hour. On 3,581 daylight hours (Jan–Sep 2024) the correlation with generation rises from 0.904 to 0.981 |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
@@ -89,10 +90,11 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
-- **Weather forecasts are partly too new (decide before training):** Open-Meteo's docs define `_previous_day1` as the value predicted 24 hours before the valid time. For 14:00 on day D that is a forecast from about 14:00 on D-1, after our 08:00 UTC cutoff, so hard rule 2 (day-1 lead) contradicts hard rule 3. Options: (a) `_previous_day2`, always old enough but older than what we would really have; (b) the Single Runs API with ECMWF's 00 UTC run, exact but only from 14 March 2024 and one request per day. Recommended: (a). It means reloading the weather, and correcting section 2 of the EDA notebook, which says the whole forecast is available in time. Results so far (0.904 -> 0.981) use `_previous_day1`.
+- **48-hour weather not loaded yet:** Open-Meteo's daily limit blocked every test from the test machine, so it is unconfirmed that all six variables have `_previous_day2` data and when it starts. Check the `weather_da` report after the reload. The correlations in this log (0.904 -> 0.981) come from the old 24-hour forecasts.
+- **Training weather is older than live weather:** in Phase 5 the live forecast at 08:00 UTC will be fresher than the 48-hour forecasts used in training. Decide then which one the daily pipeline uses, and compare.
 - **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. **Decide the weather lead time** (see open issues), then reload the weather
-2. Run `notebooks/01_eda.ipynb` on the full weather data and commit it with its plots
+1. Run `python -m solarcast.backfill` to load the 48-hour weather
+2. Run `notebooks/01_eda.ipynb` on it and commit the notebook with its plots
 3. Phase 3: `models/lgbm.py`, tested with `evaluate.walk_forward()` against the baselines

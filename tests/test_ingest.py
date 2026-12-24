@@ -89,7 +89,8 @@ def test_parse_installed_capacity_converts_gw_to_mw():
 # --- open_meteo.py -----------------------------------------------------------
 
 
-def test_parse_previous_runs_returns_one_row_per_location_per_hour():
+def test_parse_previous_runs_returns_one_row_per_location_per_hour(monkeypatch):
+    monkeypatch.setattr(om, "LEAD_DAYS", 1)  # the saved real sample has 24-hour forecasts
     payload = _load_fixture("open_meteo_previous_runs.json")
     locations = (
         Location(name="munich", lat=48.1374, lon=11.5755),
@@ -101,6 +102,29 @@ def test_parse_previous_runs_returns_one_row_per_location_per_hour():
     assert len(df) == 24 * 2  # one day, two locations
     for var in om.HOURLY_VARIABLES:
         assert var in df.columns
+
+
+def test_newest_weather_value_is_older_than_the_forecast_cutoff():
+    # We forecast 2 June at 08:00 UTC on 1 June. The newest value needed is
+    # stamped 00:00 on 3 June (radiation of the last hour of 2 June). Leave
+    # 6 hours for the weather service to publish its forecast.
+    cutoff = pd.Timestamp("2024-06-01T08:00Z")
+    newest_stamp = pd.Timestamp("2024-06-03T00:00Z")
+    predicted_at = newest_stamp - pd.Timedelta(days=om.LEAD_DAYS)
+    assert predicted_at + pd.Timedelta(hours=6) <= cutoff
+
+
+def test_weather_request_asks_for_the_right_forecast_age(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(om, "get_with_retry", lambda url, params: sent.update(params) or [])
+    om.fetch_previous_runs((), dt.date(2024, 6, 1), dt.date(2024, 6, 1))
+    assert sent["hourly"].split(",") == [f"{var}_previous_day2" for var in om.HOURLY_VARIABLES]
+
+
+def test_parse_previous_runs_rejects_forecasts_of_another_age():
+    payload = [{"hourly": {"time": ["2024-06-01T00:00"], "shortwave_radiation_previous_day1": [0]}}]
+    with pytest.raises(KeyError):
+        om.parse_previous_runs(payload, (Location(name="munich", lat=48.1, lon=11.6),))
 
 
 def test_parse_previous_runs_empty_payload():

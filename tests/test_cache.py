@@ -100,7 +100,7 @@ def test_both_ingest_modules_use_the_shared_cache(tmp_path, monkeypatch):
     om_paths = om.fetch_range_chunked((), start, end)
 
     assert ec_paths == [tmp_path / "actuals" / "2024-06.partial.json"]
-    assert om_paths == [tmp_path / "previous_runs" / "2024-06.partial.json"]
+    assert om_paths == [tmp_path / om.CACHE_FOLDER / "2024-06.partial.json"]
 
 
 def test_storage_reads_partial_months(tmp_path):

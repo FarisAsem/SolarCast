@@ -61,7 +61,7 @@ def run_backfill(
         f"{name}/official_forecast": uncached_months(
             power.RAW_DIR / "official_forecast", start, end
         ),
-        "open_meteo/previous_runs": uncached_months(om.RAW_DIR / "previous_runs", start, end),
+        f"open_meteo/{om.CACHE_FOLDER}": uncached_months(om.RAW_DIR / om.CACHE_FOLDER, start, end),
     }
     print(f"Backfill {start} -> {end}")
     for source, months in plan.items():
@@ -75,7 +75,7 @@ def run_backfill(
     )
     print(f"Fetching installed capacity ({name}) ...")
     power.fetch_and_cache_capacity(settings)
-    print("Fetching Open-Meteo day-ahead weather ...")
+    print(f"Fetching Open-Meteo weather, forecast {om.LEAD_DAYS} days ahead ...")
     om.fetch_range_chunked(settings.locations, start, end, settings)
 
     print("Building DuckDB ...")
