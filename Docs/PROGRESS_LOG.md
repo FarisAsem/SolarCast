@@ -117,6 +117,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. Merge to `main`, choose a license, make the repo public
+1. Make the repo public
 2. Phase 4: comparison with an LSTM (optional TensorFlow install), error analysis
 3. Phase 5: daily pipeline with GitHub Actions, then the dashboard

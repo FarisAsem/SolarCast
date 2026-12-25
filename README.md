@@ -118,6 +118,10 @@ The backfill loads all complete months up to today, so your numbers will cover a
 
 The data was converted to hourly UTC values and combined.
 
+## License
+
+The code is available under the [MIT License](LICENSE). The data keeps the licenses of its sources listed above.
+
 ## Author
 
 Faris Bani Hani · [GitHub](https://github.com/FarisAsem)
