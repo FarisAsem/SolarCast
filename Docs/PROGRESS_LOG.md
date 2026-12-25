@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 25 December 2026 (daily forecast runs automatically, dashboard written)_
+_Last updated: 26 December 2026 (LSTM, combined model, error analysis, Docker)_
 
 ## Current status
-- **Phase:** 5 – automation + dashboard (moved ahead of Phase 4, the neural network)
-- **Overall:** Phases 1 and 2 are complete. LightGBM has a 59% lower error than persistence (nMAE 1.9% against 4.6%). The official forecast is at 1.2%.
+- **Phase:** 6 – polish. Phases 1 to 5 are done, except putting the dashboard online
+- **Overall:** SolarCast (average of LightGBM and an LSTM) has a 62% lower error than persistence (nMAE 1.8% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -59,6 +59,16 @@ _Last updated: 25 December 2026 (daily forecast runs automatically, dashboard wr
 - [x] **Daily job** (`pipeline.py`): loads new data, trains on everything up to D-2, forecasts tomorrow and scores past days. Writes `published/forecasts.csv` (rows are only added), `results.csv` and `metrics.csv`. Replayed on 10 past days: MAE 2,215 MW against 2,246 MW in the backtest for the same hours
 - [x] **GitHub Actions:** tests on every push, and the daily forecast. The first automatic run worked on 25 December 2026 (forecast for 26 December, marked as late). It confirmed that Open-Meteo returns `_previous_day2` for tomorrow
 - [x] **Dashboard** (`app/streamlit_app.py`): next forecast, last 30 days against actuals and the official forecast, and the backtest by month. Not online yet
+- [x] **LSTM** (`models/lstm.py`) and **combined forecast** (`models/blend.py`). 9 network settings were compared, most of them with several random starts (23 runs), on Dec 2024 - Nov 2025 only. The chosen one was then run on the test year once:
+
+| Model | Validation nMAE (Dec 2024 - Nov 2025) | Test MAE (MW) | Test RMSE (MW) | Skill vs persistence |
+|---|---|---|---|---|
+| LightGBM | 2.06% | 1,940 | 2,896 | 0.59 |
+| LSTM (average of 3 networks) | 1.97% | 1,835 | 2,747 | 0.61 |
+| **SolarCast (average of both)** | **1.93%** | **1,814** | **2,715** | **0.62** |
+- [x] **Daily job and dashboard use the combined forecast.** Replayed on 6 past days: MAE over all 24 hours 845 MW, against 896 MW in the backtest for the same hours. The first live forecast (for 26 December) was LightGBM alone
+- [x] **Error analysis** (`notebooks/02_error_analysis.ipynb`): 84% of the error is a whole day too high or too low, the official forecast was much closer on all five worst days, and the forecast is more than 1 GW too high around noon
+- [x] **Docker image** for the dashboard and the daily job. GitHub builds and starts it on every push
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -86,7 +96,11 @@ _Last updated: 25 December 2026 (daily forecast runs automatically, dashboard wr
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
-| 25 Dec 2026 | The daily job retrains on every run instead of saving a model | Training takes seconds, so there is no model file that could be outdated or missing |
+| 26 Dec 2026 | Forecast = plain 50/50 average of LightGBM and the LSTM | Every network tried gave a better result together with LightGBM than LightGBM alone. A fixed average has nothing to tune, so nothing can be fitted to the validation year |
+| 26 Dec 2026 | Average 3 networks with different random starts | The random start alone moves the validation nMAE by 0.1 to 0.2 points, more than most design changes. A single lucky run would have led to the wrong choice |
+| 26 Dec 2026 | 20 fixed training rounds instead of early stopping | Early stopping has to hold back the newest 45 days. With a fixed number the network learns from them too, and the result was better on the validation year |
+| 26 Dec 2026 | TensorFlow is a normal dependency now | The daily job needs it. The dashboard has its own short list in `app/requirements.txt` |
+| 25 Dec 2026 | The daily job retrains on every run instead of saving a model | Training takes about a minute, so there is no model file that could be outdated or missing |
 | 25 Dec 2026 | A SMARD file that doesn't exist yet (404) is not an error for the current week and year | Checked live: the files for the next week and for 2027 return 404. Without this the job would fail on Mondays and on 1 January |
 | 25 Dec 2026 | The backtest uses complete months only | Otherwise its period would change with every daily run |
 | 25 Dec 2026 | Recent yield as a feature instead of correcting SMARD's capacity by hand | It measures what the panels really delivered, so it can pick up outdated capacity figures, snow cover and switched-off plants without knowing the cause. Differences between variants on the validation months were small (2.05% - 2.14%); repeating one variant with another column order moved it by 0.01 points |
@@ -95,33 +109,30 @@ _Last updated: 25 December 2026 (daily forecast runs automatically, dashboard wr
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
 
 ## Results so far
-_SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month values: `python -m solarcast.evaluate`._
+_SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month values: `python -m solarcast.models.blend`._
 
 | Model | Daylight MAE (MW) | nMAE | Skill vs persistence | Skill vs official |
 |---|---|---|---|---|
 | Persistence | 4,746 | 4.6% | 0 | −2.80 |
 | Seasonal naive | 4,504 | 4.4% | 0.05 | −2.60 |
 | Official forecast | 1,250 | 1.2% | 0.74 | 0 |
-| LightGBM | – | – | – | – |
-| LSTM / CNN-LSTM | – | – | – | – |
+| LightGBM | 1,940 | 1.9% | 0.59 | −0.55 |
+| LSTM | 1,835 | 1.8% | 0.61 | −0.47 |
+| **SolarCast (average of both)** | **1,814** | **1.8%** | **0.62** | **−0.45** |
 
 ## Open issues / questions
-- TensorFlow is kept as an optional `pip install -e ".[dl]"` extra, not installed by default — it's only needed from Phase 4 (LSTM/CNN-LSTM) and has Windows-specific install quirks (no native GPU support since 2.10). Revisit then.
-- `.github/workflows/` needs the GitHub token's `workflow` scope added before Phase 5 (`gh auth refresh -h github.com -s workflow`).
-
-- The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
-
+- The quality report flags issues, but the daily job continues anyway. It stops only if tomorrow's weather is incomplete.
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
-- **January is still the weakest month against the official forecast** (2.0% against 0.8%; the first version had 2.4%), and forecasts are still too high there by 1.5 points of capacity factor.
+- **Too high around noon:** by more than 1 GW on average in the test year. Possible reasons: plants switched off at negative prices, or power used on site. Not tested. Choose any correction on data before the test year.
+- **March 2026 is the weakest month** (nMAE 2.5%, official 1.1%). Two of the five worst days fall in it.
 - **The test year is not completely untouched:** the ideas for snow and recent yield came from looking at the first model's errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
-- **Next possible gain is better weather input,** not more tuning: more variants gave almost nothing. Ideas: more locations, or ECMWF's 00 UTC run from the Single Runs API. V2.
-- **Daily job uses the same 48-hour forecasts as training.** Fresher forecasts may be better. Try them once the live results are running.
+- **Next possible gain is newer weather input,** not another model. Ideas: ECMWF's 00 UTC run from Open-Meteo's Single Runs API, more locations. V2.
 - **Not confirmed yet:** that SMARD has the last full day by about 07:00 UTC. If not, the job warns and forecasts without it. Check `actuals_until` in `published/forecasts.csv` after a few mornings.
 
 ## Next 3 tasks
 1. Put the dashboard on Streamlit Community Cloud and link it in the README
 2. Check the first week of automatic forecasts
-3. Neural network comparison (Phase 4)
+3. Look for the reason of the noon error

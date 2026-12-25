@@ -255,57 +255,57 @@ solarcast-de/
 ## 10. Detailed task checklist
 
 ### Phase 0: Setup
-- [ ] Install Python 3.12, Git, VS Code (+ Python & Jupyter extensions)
-- [ ] Install `uv` (or use `python -m venv .venv`)
-- [ ] Create GitHub repo `solarcast-de` (start private, go public at Phase 3)
-- [ ] Clone locally, create the folder structure from section 6
-- [ ] `pyproject.toml` with core deps: pandas, pyarrow, requests, duckdb, pvlib, lightgbm, scikit-learn, plotly, matplotlib, streamlit, pyyaml, pytest, ruff, jupyter
-- [ ] `.gitignore` (data/, .venv/, __pycache__/, .ipynb_checkpoints/)
-- [ ] First smoke test: fetch one day of `/public_power` for `country=de` and print the solar series
-- [ ] First smoke test: fetch one day from Open-Meteo for Munich
-- [ ] First commit + push
+- [x] Install Python 3.12, Git, VS Code (+ Python & Jupyter extensions)
+- [x] Virtual environment with `python -m venv .venv`
+- [x] Create GitHub repo `solarcast-de` (start private, go public at Phase 3)
+- [x] Clone locally, create the folder structure from section 6
+- [x] `pyproject.toml` with core deps: pandas, pyarrow, requests, duckdb, pvlib, lightgbm, scikit-learn, plotly, matplotlib, streamlit, pyyaml, pytest, ruff, jupyter
+- [x] `.gitignore` (data/, .venv/, __pycache__/, .ipynb_checkpoints/)
+- [x] First smoke test: fetch one day of `/public_power` for `country=de` and print the solar series
+- [x] First smoke test: fetch one day from Open-Meteo for Munich
+- [x] First commit + push
 
 ### Phase 1: Data pipeline
-- [ ] `config/settings.yaml`: locations (name, lat, lon), start date `2024-01-01`, API base URLs
-- [ ] `ingest/energy_charts.py`: functions for actuals, official day-ahead solar forecast, monthly installed capacity; monthly chunking, caching to `data/raw/`, retry with backoff
-- [ ] `ingest/open_meteo.py`: Previous Runs API (48-hour lead) for all locations; live Forecast API for tomorrow
-- [ ] `storage.py`: load raw → clean → UTC hourly → write DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`)
-- [ ] Data quality checks: missing hours, duplicates, negative values, DST days, row counts per day (should be 24)
-- [ ] `tests/test_ingest.py` (parsing logic with saved sample responses, no live calls in tests)
+- [x] `config/settings.yaml`: locations (name, lat, lon), start date `2024-01-20`, API base URLs
+- [x] `ingest/smard.py` and `ingest/energy_charts.py`: functions for actuals, official day-ahead solar forecast, monthly installed capacity; monthly chunking, caching to `data/raw/`, retry with backoff
+- [x] `ingest/open_meteo.py`: Previous Runs API (48-hour lead) for all locations
+- [x] `storage.py`: load raw → clean → UTC hourly → write DuckDB tables (`actuals`, `official_forecast`, `capacity`, `weather_da`)
+- [x] Data quality checks: missing hours, duplicates, negative values, DST days, row counts per day (should be 24)
+- [x] `tests/test_ingest.py` (parsing logic with saved sample responses, no live calls in tests)
 
 ### Phase 2: EDA + baselines
-- [ ] Plots: daily profile by season, generation vs irradiance scatter, capacity growth, capacity factor over time
-- [ ] Correlation of each location's irradiance with national generation
-- [ ] `evaluate.py`: metrics (MAE, RMSE, nMAE, skill), daylight mask, walk-forward loop
-- [ ] `baselines.py`: persistence, seasonal naive; load official forecast
-- [ ] Baseline results table (per month + overall)
+- [x] Plots: daily profile by season, generation vs irradiance scatter, capacity growth, capacity factor over time
+- [x] Correlation of each location's irradiance with national generation
+- [x] `evaluate.py`: metrics (MAE, RMSE, nMAE, skill), daylight mask, walk-forward loop
+- [x] `baselines.py`: persistence, seasonal naive; load official forecast
+- [x] Baseline results table (per month + overall)
 
 ### Phase 3: LightGBM + MVP
-- [ ] `features.py`: pvlib solar position + clear-sky, clear-sky index, calendar sin/cos, capacity
-- [ ] `tests/test_features.py` (e.g., solar elevation at night < 0, no future leakage)
-- [ ] `models/lgbm.py`: train / predict / save / load
-- [ ] Walk-forward evaluation vs all baselines
-- [ ] README v1: problem, data, method, results table, limitations, attribution
+- [x] `features.py`: pvlib solar position + clear-sky, clear-sky index, calendar, snow, recent yield
+- [x] `tests/test_features.py` (e.g., solar elevation at night < 0, no future leakage)
+- [x] `models/lgbm.py`: train / predict
+- [x] Walk-forward evaluation vs all baselines
+- [x] README v1: problem, data, method, results table, limitations, attribution
 - [ ] Make repo public
 
 ### Phase 4: Deep model + error analysis
-- [ ] `models/lstm.py`: sequence dataset (24 × features → 24 outputs), train with early stopping
-- [ ] Same walk-forward evaluation, comparison table
-- [ ] Error analysis: by month, hour, weather type; worst-5-days plots; feature importance / SHAP
-- [ ] `docs/results.md`
+- [x] `models/lstm.py`: sequence dataset (24 × features → 24 outputs), fixed number of training rounds
+- [x] Same walk-forward evaluation, comparison table
+- [x] Error analysis: by month, hour, weather type; worst-5-days plots; importance of the inputs
+- [x] Results: README and `notebooks/02_error_analysis.ipynb` (instead of `docs/results.md`)
 
 ### Phase 5: Automation + dashboard
-- [ ] `pipeline.py`: ingest latest → predict tomorrow → evaluate yesterday → write `published/forecasts.csv` and `published/metrics.csv`
-- [ ] Weekly retrain logic (e.g., on Mondays)
-- [ ] `.github/workflows/daily_forecast.yml`: cron `0 8 * * *`, run pipeline, commit `published/` changes
-- [ ] `.github/workflows/ci.yml`: ruff + pytest on push
-- [ ] `app/streamlit_app.py`: tomorrow's forecast chart (vs official), last 30 days forecast vs actual, rolling nMAE, data attribution footer
+- [x] `pipeline.py`: ingest latest → predict tomorrow → evaluate yesterday → write `published/forecasts.csv` and `published/metrics.csv`
+- [x] Retraining: on every daily run (instead of weekly)
+- [x] `.github/workflows/daily_forecast.yml`: every morning before 08:00 UTC, run pipeline, commit `published/` changes
+- [x] `.github/workflows/tests.yml`: ruff + pytest on push
+- [x] `app/streamlit_app.py`: tomorrow's forecast chart (vs official), last 30 days forecast vs actual, rolling nMAE, data attribution footer
 - [ ] Deploy on Streamlit Community Cloud; add link to README
 
 ### Phase 6: Polish + launch
-- [ ] Dockerfile (runs pipeline or dashboard)
-- [ ] Architecture diagram (`docs/architecture.png`)
-- [ ] Final README (see section 12)
+- [x] Dockerfile (runs pipeline or dashboard)
+- [x] Architecture diagram (in the README)
+- [x] Final README (see section 12)
 
 ---
 
