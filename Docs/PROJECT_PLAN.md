@@ -345,3 +345,20 @@ solarcast-de/
 | Official forecast hard to beat | That's fine. Report the gap honestly; beating persistence strongly + good error analysis is already a strong result |
 | Limited time | Phase 3 MVP is the priority; everything after is a bonus |
 | GitHub Actions cron delays | Schedule at 08:00 UTC, well before the 12:00 CET auction |
+
+---
+
+## 14. Hard rules
+
+Comments in the code refer to these numbers.
+
+1. Store all timestamps in **UTC**. Convert to Europe/Berlin only for display.
+2. Train on weather **forecasts** (Open-Meteo Previous Runs API, 48-hour lead), never on observed weather.
+3. Features may only use data available at ~08:00 UTC the day before the target day.
+4. Target = capacity factor (generation ÷ installed capacity). Multiply back for MW.
+5. Validation = walk-forward by month. Never random splits.
+6. Score daylight hours only, and always compare with persistence, seasonal naive and the official day-ahead forecast.
+7. Cache raw API responses in `data/raw/` and never refetch complete months. Fetch by month, with retries and backoff.
+8. Don't guess API parameters. Check the docs or make a small test call first.
+9. Never commit `data/`, secrets or large files.
+10. Credit SMARD, Open-Meteo and Energy-Charts (CC BY 4.0).

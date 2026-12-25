@@ -33,3 +33,4 @@ data/
 
 # Claude Code local session/config files (not part of the project)
 .claude/
+CLAUDE.md
