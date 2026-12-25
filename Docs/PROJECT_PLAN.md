@@ -5,6 +5,8 @@
 **Target:** Publicly usable MVP by 4 October 2026, full V1 by 25 October 2026
 **Purpose:** Portfolio project
 
+> This is the original plan from September 2026, with finished tasks ticked off. Some details turned out differently, for example the data source and the way the model is retrained. The reasons are in the decisions log in [PROGRESS_LOG.md](PROGRESS_LOG.md), and the current state is in the [README](../README.md).
+
 ---
 
 ## 1. What the project is
@@ -349,8 +351,6 @@ solarcast-de/
 ---
 
 ## 14. Hard rules
-
-Comments in the code refer to these numbers.
 
 1. Store all timestamps in **UTC**. Convert to Europe/Berlin only for display.
 2. Train on weather **forecasts** (Open-Meteo Previous Runs API, 48-hour lead), never on observed weather.
