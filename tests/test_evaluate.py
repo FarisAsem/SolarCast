@@ -148,6 +148,14 @@ def test_walk_forward_without_training_data_fails_clearly():
         ev.walk_forward(data, "y", lambda train, test: test, n_months=2)
 
 
+def test_last_months_skips_a_month_in_progress():
+    months = ev.last_months(_hours("2024-01-01", "2024-04-15"), n_months=2)
+    assert [str(month) for month in months] == ["2024-02", "2024-03"]
+    # SMARD's month ends at midnight in Germany: 22:00 UTC is complete.
+    almost = _hours("2024-01-01", "2024-04-01")[:-1]
+    assert str(ev.last_months(almost)[-1]) == "2024-03"
+
+
 # --- results table -----------------------------------------------------------
 
 
@@ -176,4 +184,4 @@ def test_main_prints_baseline_table(tmp_path, monkeypatch, capsys):
     assert float(official[4]) == pytest.approx(0.001)  # nMAE = 1 MW / 1000 MW
     persistence = next(line.split() for line in out.splitlines() if line.startswith("persist"))
     assert float(persistence[2]) == pytest.approx(2.0)  # rises 1 MW/day, looks back 2 days
-    assert "2024-06" in out and "2024-07" in out
+    assert "2024-06" in out and "2024-07" not in out  # July isn't over yet

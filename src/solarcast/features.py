@@ -38,6 +38,7 @@ PRECEDING_HOUR_VARIABLES = [
     "snowfall",
 ]
 INSTANT_VARIABLES = ["cloud_cover", "temperature_2m"]
+WEATHER_VARIABLES = PRECEDING_HOUR_VARIABLES + INSTANT_VARIABLES
 
 # Below this clear-sky radiation (W/m2) the sun is so low that dividing by
 # it gives meaningless ratios.
@@ -55,7 +56,7 @@ def weather_features(weather: pd.DataFrame) -> pd.DataFrame:
     is NaN if any location is missing, so it always covers the same places.
     """
     columns = {}
-    for variable in PRECEDING_HOUR_VARIABLES + INSTANT_VARIABLES:
+    for variable in WEATHER_VARIABLES:
         by_location = weather.pivot(index="hour_utc", columns="location", values=variable)
         if variable in PRECEDING_HOUR_VARIABLES:
             # The value stamped 11:00 covers 10:00-11:00: move it to 10:00.
@@ -160,11 +161,10 @@ def build_features(
     return features.join([snow, yields])
 
 
-def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Features plus the target (capacity_factor) for all hours that have both.
+def load_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Features for every hour with a weather row, plus the target.
 
-    Ready for evaluate.walk_forward(data, TARGET, ...). Multiply predictions
-    by installed capacity to get MW.
+    The target is NaN where generation isn't known yet, such as tomorrow.
     """
     actual_mw = load_hourly_series(con, "actuals")
     capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
@@ -173,5 +173,14 @@ def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     capacity_factor = actual_mw / capacity_for_hours(capacity, actual_mw.index)
     data = build_features(weather, capacity_factor, load_settings().locations)
     data[TARGET] = capacity_factor.reindex(data.index)
-    # Drops the hours before the weather archive starts.
-    return data.dropna(subset=[TARGET, *PRECEDING_HOUR_VARIABLES, *INSTANT_VARIABLES])
+    return data
+
+
+def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """The hours of load_features() that have both weather and target.
+
+    Ready for evaluate.walk_forward(data, TARGET, ...). Multiply predictions
+    by installed capacity to get MW.
+    """
+    # Drops the hours before the weather archive starts, and future hours.
+    return load_features(con).dropna(subset=[TARGET, *WEATHER_VARIABLES])

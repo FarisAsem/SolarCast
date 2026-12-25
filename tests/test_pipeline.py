@@ -1,0 +1,166 @@
+"""Tests for the daily job on made-up data. No downloads."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+
+from solarcast import pipeline, storage
+from solarcast.config import load_settings
+from solarcast.ingest import _http
+from solarcast.ingest import open_meteo as om
+
+SETTINGS = load_settings()
+NOW = pd.Timestamp("2024-06-20T07:40Z")  # the forecast is for 21 June
+
+
+@pytest.fixture
+def con() -> duckdb.DuckDBPyConnection:
+    """50 days of sunshine-shaped data; weather until 22 June, actuals until 19 June."""
+    hours = pd.date_range("2024-05-01", "2024-06-22", freq="h", tz="UTC")
+    sun = np.clip(np.sin((hours.hour + 0.5 - 4) / 15 * np.pi), 0, None)
+    weather = pd.concat(
+        [
+            pd.DataFrame(
+                {"location": loc.name, "hour_utc": hours}
+                # Radiation is stamped one hour later than generation.
+                | {var: np.roll(sun, 1) * 800 for var in om.HOURLY_VARIABLES}
+            )
+            for loc in SETTINGS.locations
+        ]
+    )
+    power = pd.DataFrame({"hour_utc": hours, "solar_mw": sun * 500})
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone='UTC'")
+    storage._write_table(con, "weather_da", weather)
+    storage._write_table(con, "actuals", power[power["hour_utc"] < "2024-06-20"])
+    storage._write_table(con, "official_forecast", power)
+    month = pd.to_datetime(["2024-05-01"], utc=True)
+    storage._write_table(con, "capacity", pd.DataFrame({"month": month, "installed_mw": [1000.0]}))
+    return con
+
+
+# --- the forecast ------------------------------------------------------------
+
+
+def test_forecast_covers_tomorrow_and_looks_like_the_sun(con):
+    forecast = pipeline.make_forecast(con, NOW)
+    assert list(forecast.index) == list(pd.date_range("2024-06-21", periods=24, freq="h", tz="UTC"))
+    assert forecast["lgbm_mw"].idxmax().hour in (10, 11, 12)
+    assert forecast["lgbm_mw"].max() == pytest.approx(500, rel=0.1)
+    assert forecast["lgbm_mw"].iloc[[0, 1, 23]].tolist() == [0, 0, 0]  # night
+    assert not forecast["late"].any()
+
+
+def test_forecast_ignores_generation_of_the_day_it_is_made(con):
+    before = pipeline.make_forecast(con, NOW)
+    # A late run could already see part of 20 June. It must not use it.
+    con.execute(
+        "INSERT INTO actuals SELECT hour_utc, 9999 FROM official_forecast "
+        "WHERE hour_utc >= '2024-06-20' AND hour_utc < '2024-06-20 18:00'"
+    )
+    after = pipeline.make_forecast(con, NOW + pd.Timedelta(hours=12))
+    assert after["late"].all()
+    assert after["lgbm_mw"].tolist() == before["lgbm_mw"].tolist()
+    assert after["actuals_until"].tolist() == before["actuals_until"].tolist()
+
+
+def test_missing_weather_stops_the_job(con):
+    con.execute("UPDATE weather_da SET cloud_cover = NULL WHERE hour_utc = '2024-06-21 10:00'")
+    with pytest.raises(SystemExit, match="2024-06-21"):
+        pipeline.make_forecast(con, NOW)
+
+
+def test_missing_last_day_gives_a_warning_but_still_a_forecast(con, capsys):
+    con.execute("DELETE FROM actuals WHERE hour_utc >= '2024-06-19'")
+    forecast = pipeline.make_forecast(con, NOW)
+    assert "2024-06-19 is incomplete" in capsys.readouterr().out
+    assert forecast["lgbm_mw"].notna().all()
+    assert forecast["actuals_until"].iloc[0] == pd.Timestamp("2024-06-18T23:00Z")
+
+
+# --- saving ------------------------------------------------------------------
+
+
+def test_saved_forecasts_are_never_changed(con, tmp_path):
+    path = tmp_path / "published" / "forecasts.csv"
+    first = pipeline.make_forecast(con, NOW)
+    assert pipeline.add_forecast(first, path)
+    saved = path.read_bytes()
+
+    assert not pipeline.add_forecast(first.assign(lgbm_mw=1.0), path)  # same day again
+    assert path.read_bytes() == saved
+
+    next_day = first.set_axis(first.index + pd.Timedelta(days=1)).rename_axis("hour_utc")
+    assert pipeline.add_forecast(next_day, path)
+    assert path.read_bytes().startswith(saved)
+    assert len(pipeline.read_forecasts(path)) == 48
+
+
+# --- scoring -----------------------------------------------------------------
+
+
+def _forecast_for(day: str, con) -> pd.DataFrame:
+    hours = pd.date_range(day, periods=24, freq="h", tz="UTC", name="hour_utc")
+    official = con.execute("SELECT * FROM official_forecast").df().set_index("hour_utc")
+    return pd.DataFrame(
+        {"lgbm_mw": official["solar_mw"].reindex(hours) + 10, "capacity_mw": 1000.0}, index=hours
+    )
+
+
+def test_only_days_with_actuals_are_scored(con):
+    forecasts = pd.concat([_forecast_for("2024-06-19", con), _forecast_for("2024-06-21", con)])
+    results, metrics = pipeline.score(con, forecasts, SETTINGS)
+    assert metrics["day"].unique().tolist() == [dt.date(2024, 6, 19)]
+    assert len(results) == 24
+    errors = metrics.set_index("forecast")
+    assert errors.loc["lgbm", "mae_mw"] == pytest.approx(10)
+    assert errors.loc["lgbm", "nmae"] == pytest.approx(0.01)
+    assert errors.loc["official", "mae_mw"] == 0
+
+
+def test_a_day_with_a_missing_daylight_hour_waits(con):
+    con.execute("DELETE FROM actuals WHERE hour_utc = '2024-06-19 10:00'")
+    _, metrics = pipeline.score(con, _forecast_for("2024-06-19", con), SETTINGS)
+    assert metrics.empty
+
+
+# --- the whole job -----------------------------------------------------------
+
+
+def test_fetch_asks_for_the_day_after_tomorrow(monkeypatch):
+    asked = {}
+    power = storage.power_source(SETTINGS)
+    monkeypatch.setattr(
+        power, "fetch_range_chunked", lambda fn, kind, start, end, s: asked.update({kind: end})
+    )
+    monkeypatch.setattr(
+        power, "fetch_and_cache_capacity", lambda s, refresh: asked.update(refresh=refresh)
+    )
+    monkeypatch.setattr(
+        om, "fetch_range_chunked", lambda loc, start, end, s: asked.update(weather=end)
+    )
+    pipeline.fetch_latest(dt.date(2024, 6, 20), SETTINGS)
+    today = dt.date(2024, 6, 20)
+    assert asked == {
+        "actuals": today,
+        "official_forecast": today,
+        "refresh": True,
+        "weather": dt.date(2024, 6, 22),
+    }
+
+
+def test_missing_file_is_reported_without_retrying(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code, url = 404, "https://example.org/x.json"
+
+    monkeypatch.setattr(_http.requests, "get", lambda *a, **k: calls.append(1) or Response())
+    with pytest.raises(_http.NotFoundError):
+        _http.get_with_retry("https://example.org/x.json", {})
+    assert len(calls) == 1

@@ -80,17 +80,16 @@ def fetch_installed_capacity(settings: Settings | None = None) -> dict:
     return get_with_retry(url, params)
 
 
-def fetch_and_cache_capacity(settings: Settings | None = None) -> Path:
+def fetch_and_cache_capacity(settings: Settings | None = None, refresh: bool = False) -> Path:
     """Fetch /installed_power once and cache it as a single file.
 
-    Re-running just reuses the cache (hard rule 7). To refresh (capacity
-    changes slowly -- monthly at most), delete the cache file manually.
+    Re-running just reuses the cache (hard rule 7), unless `refresh` is set.
     """
     out_dir = RAW_DIR / "capacity"
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_path = out_dir / "all.json"
 
-    if not cache_path.exists():
+    if refresh or not cache_path.exists():
         payload = fetch_installed_capacity(settings)
         cache_path.write_text(json.dumps(payload), encoding="utf-8")
 

@@ -141,8 +141,17 @@ def score_by_month(
 
 
 def last_months(hours: pd.DatetimeIndex, n_months: int = TEST_MONTHS) -> list[pd.Period]:
-    """The last n_months calendar months present in `hours`."""
-    return sorted(_month_of(hours).unique())[-n_months:]
+    """The last n_months complete calendar months in `hours`.
+
+    A month still in progress is left out, so running the daily pipeline
+    doesn't change the backtest period every day. Two hours of tolerance,
+    because the sources end a month at midnight in Germany, not in UTC.
+    """
+    months = sorted(_month_of(hours).unique())
+    month_end = months[-1].end_time.tz_localize("UTC")
+    if hours.max() < month_end - pd.Timedelta(hours=3):
+        months = months[:-1]
+    return months[-n_months:]
 
 
 def walk_forward(

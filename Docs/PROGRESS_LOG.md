@@ -1,9 +1,9 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 25 December 2026 (README v1 written)_
+_Last updated: 25 December 2026 (daily job written)_
 
 ## Current status
-- **Phase:** 3 – LightGBM + MVP
+- **Phase:** 5 – automation + dashboard (moved ahead of Phase 4, the neural network)
 - **Overall:** Phases 1 and 2 are complete. LightGBM has a 59% lower error than persistence (nMAE 1.9% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
@@ -56,6 +56,7 @@ _Last updated: 25 December 2026 (README v1 written)_
 | First version | 2.14% | 2.28% | 2,342 | 3,462 | 0.51 |
 | **Improved** | **2.06%** | **1.9%** | **1,940** | **2,896** | **0.59** |
 - [x] **README v1:** results, method, leakage design, limitations, how to run, credits. `scripts/readme_chart.py` draws its chart (the week with the median error)
+- [x] **Daily job** (`pipeline.py`): loads new data, trains on everything up to D-2, forecasts tomorrow and scores past days. Writes `published/forecasts.csv` (rows are only added), `results.csv` and `metrics.csv`. Replayed on 10 past days: MAE 2,215 MW against 2,246 MW in the backtest for the same hours
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -83,6 +84,9 @@ _Last updated: 25 December 2026 (README v1 written)_
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 25 Dec 2026 | The daily job retrains on every run instead of saving a model | Training takes seconds, so there is no model file that could be outdated or missing |
+| 25 Dec 2026 | A SMARD file that doesn't exist yet (404) is not an error for the current week and year | Checked live: the files for the next week and for 2027 return 404. Without this the job would fail on Mondays and on 1 January |
+| 25 Dec 2026 | The backtest uses complete months only | Otherwise its period would change with every daily run |
 | 25 Dec 2026 | Recent yield as a feature instead of correcting SMARD's capacity by hand | It measures what the panels really delivered, so it can pick up outdated capacity figures, snow cover and switched-off plants without knowing the cause. Differences between variants on the validation months were small (2.05% - 2.14%); repeating one variant with another column order moved it by 0.01 points |
 | 24 Dec 2026 | Training weather = forecasts made **48 hours** before (`_previous_day2`), replacing `_previous_day1` | Open-Meteo defines `_previous_day1` as predicted 24 hours before the valid time, so the values for D after 08:00 UTC are newer than our cutoff on D-1 (leakage). 48 hours is always old enough. The cost: results look slightly worse than with the forecast we would really have |
 | 24 Dec 2026 | Radiation and snowfall must be moved **one hour earlier** before joining with generation; cloud cover and temperature stay | Open-Meteo's docs give radiation as the mean, and snowfall as the sum, of the *preceding* hour, while SMARD labels the start of the hour. On 3,581 daylight hours (Jan–Sep 2024) the correlation with generation rises from 0.904 to 0.981 |
@@ -105,7 +109,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 
 - The quality report flags issues but `build_database()` still writes the tables. Decide after the first full backfill whether any flag (e.g. null hours in the middle of a series) should stop the daily pipeline (Phase 5).
 
-- **Capacity is never refreshed:** `fetch_and_cache_capacity()` keeps its first download until the file is deleted by hand. Fine for the backfill, but the daily pipeline (Phase 5) needs a refresh rule.
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
@@ -113,10 +116,10 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **The test year is not completely untouched:** the ideas for snow and recent yield came from looking at the first model's errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Next possible gain is better weather input,** not more tuning: more variants gave almost nothing. Ideas: more locations, or ECMWF's 00 UTC run from the Single Runs API. V2.
-- **Training weather is older than live weather:** in Phase 5 the live forecast at 08:00 UTC will be fresher than the 48-hour forecasts used in training. Decide then which one the daily pipeline uses, and compare.
-- **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
+- **Daily job uses the same 48-hour forecasts as training.** Fresher forecasts may be better. Try them once the live results are running.
+- **Not confirmed yet:** that Open-Meteo returns `_previous_day2` for tomorrow (its daily limit blocked the test), and that SMARD has the last full day by 08:00 UTC. The job stops with a message in the first case, and warns in the second.
 
 ## Next 3 tasks
-1. Make the repo public
-2. Phase 4: comparison with an LSTM (optional TensorFlow install), error analysis
-3. Phase 5: daily pipeline with GitHub Actions, then the dashboard
+1. Run the daily job once locally with live data
+2. GitHub Actions: the daily job in the morning, and tests on every push (needs the `workflow` token scope)
+3. Streamlit dashboard

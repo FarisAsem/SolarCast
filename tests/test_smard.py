@@ -14,6 +14,7 @@ from solarcast import storage
 from solarcast.config import load_settings
 from solarcast.ingest import energy_charts as ec
 from solarcast.ingest import smard
+from solarcast.ingest._http import NotFoundError
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 WEEK_FILE = "smard_actuals_week_2024-03-25.json"  # Mon 25 - Sun 31 Mar 2024, DST switch on Sunday
@@ -115,3 +116,42 @@ def test_power_source_selects_the_module():
 )
 def test_both_sources_offer_the_same_functions(name):
     assert hasattr(smard, name) and hasattr(ec, name)
+
+
+# --- files that don't exist yet ----------------------------------------------
+
+
+def _not_found(url, params):
+    raise NotFoundError(url)
+
+
+def test_a_week_that_has_not_started_is_empty_but_an_old_one_must_exist(monkeypatch):
+    monkeypatch.setattr(smard, "get_with_retry", _not_found)
+    today = dt.datetime.now(dt.UTC).date()
+    assert smard.fetch_actuals(today, today) == {"series": []}
+    with pytest.raises(NotFoundError):
+        smard.fetch_actuals(dt.date(2024, 3, 27), dt.date(2024, 3, 27))
+
+
+def test_capacity_refresh_keeps_last_year_until_the_new_figure_is_out(tmp_path, monkeypatch):
+    this_year = dt.datetime.now(dt.UTC).year
+    new_year_ms = smard._berlin_midnight_ms(dt.date(this_year, 1, 1))
+
+    def fake_get(url, params):
+        if url.endswith(f"_{new_year_ms}.json"):
+            raise NotFoundError(url)
+        return {"series": [[int(url.split("_")[-1].removesuffix(".json")), 100.0]]}
+
+    monkeypatch.setattr(smard, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(smard, "get_with_retry", fake_get)
+    monkeypatch.setattr(smard, "SLEEP_BETWEEN_CALLS_SECONDS", 0)
+    (tmp_path / "capacity").mkdir()
+    cache = tmp_path / "capacity" / "all.json"
+    cache.write_text('{"series": []}', encoding="utf-8")
+
+    smard.fetch_and_cache_capacity()  # no refresh: the cached file is kept
+    assert json.loads(cache.read_text()) == {"series": []}
+
+    smard.fetch_and_cache_capacity(refresh=True)
+    months = smard.parse_installed_capacity(json.loads(cache.read_text()))["month"]
+    assert months.max().year == this_year - 1

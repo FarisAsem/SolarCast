@@ -29,7 +29,7 @@ import pandas as pd
 
 from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.ingest._cache import fetch_months
-from solarcast.ingest._http import get_with_retry
+from solarcast.ingest._http import NotFoundError, get_with_retry
 
 RAW_DIR = REPO_ROOT / "data" / "raw" / "smard"
 BERLIN = "Europe/Berlin"
@@ -58,12 +58,18 @@ def _fetch_days(series: int, first: dt.date, last: dt.date, settings: Settings) 
     """Hourly values for the German days first..last (inclusive).
 
     Downloads every week that overlaps the range, then cuts off the days
-    outside it, so consecutive months join without gaps or overlaps.
+    outside it, so consecutive months join without gaps or overlaps. The
+    current week's file may not exist yet on a Monday; that isn't an error.
     """
     rows = []
     week = first - dt.timedelta(days=first.weekday())  # the Monday on or before `first`
     while week <= last:
-        rows += _fetch_file(series, "hour", week, settings)
+        try:
+            rows += _fetch_file(series, "hour", week, settings)
+        except NotFoundError:
+            if week + dt.timedelta(days=7) <= dt.datetime.now(dt.UTC).date():
+                raise  # a week that is over must exist
+            print(f"  SMARD has no file for the week of {week} yet")
         week += dt.timedelta(days=7)
 
     start_ms = _berlin_midnight_ms(first)
@@ -81,19 +87,28 @@ def fetch_official_forecast(start: dt.date, end: dt.date, settings: Settings | N
     return _fetch_days(FORECAST_SOLAR, start, end, settings or load_settings())
 
 
-def fetch_and_cache_capacity(settings: Settings | None = None) -> Path:
-    """Fetch installed solar capacity once and cache it as a single file.
+def fetch_and_cache_capacity(settings: Settings | None = None, refresh: bool = False) -> Path:
+    """Fetch installed solar capacity and cache it as a single file.
 
     SMARD updates this once a year: all 12 months of a year hold the same
     value. Starts one year early, because the first UTC hour of the data
     belongs to the previous year (Germany is ahead of UTC).
+
+    `refresh` downloads it again, to pick up a new year's figure. If the
+    current year isn't published yet, the previous year's figure stays in use.
     """
     settings = settings or load_settings()
     cache_path = RAW_DIR / "capacity" / "all.json"
-    if not cache_path.exists():
+    if refresh or not cache_path.exists():
         rows = []
-        for year in range(settings.start_date.year - 1, dt.datetime.now(dt.UTC).year + 1):
-            rows += _fetch_file(CAPACITY_SOLAR, "month", dt.date(year, 1, 1), settings)
+        this_year = dt.datetime.now(dt.UTC).year
+        for year in range(settings.start_date.year - 1, this_year + 1):
+            try:
+                rows += _fetch_file(CAPACITY_SOLAR, "month", dt.date(year, 1, 1), settings)
+            except NotFoundError:
+                if year < this_year:
+                    raise
+                print(f"  SMARD has no capacity for {year} yet, using {year - 1}")
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps({"series": rows}), encoding="utf-8")
     return cache_path

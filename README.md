@@ -89,10 +89,13 @@ Activate the environment with `source .venv/bin/activate` (macOS, Linux) or `.ve
 pip install -e ".[dev]"
 python -m solarcast.backfill      # download the data (several minutes the first time)
 python -m solarcast.models.lgbm   # run the backtest and print the results
+python -m solarcast.pipeline      # load new data and forecast tomorrow
 pytest -q                         # run the tests (no internet needed)
 ```
 
 The backfill loads all complete months up to today, so your numbers will cover a later period than the table above. To get the same period, use `python -m solarcast.backfill --end 2026-11-30` on a fresh copy.
+
+The daily job writes to `published/`. It only ever adds forecasts and never changes old ones, and it marks forecasts made after 08:00 UTC as late.
 
 | Path | Content |
 |---|---|
@@ -101,6 +104,7 @@ The backfill loads all complete months up to today, so your numbers will cover a
 | `src/solarcast/features.py` | Model inputs |
 | `src/solarcast/baselines.py`, `evaluate.py` | Baselines, metrics, walk-forward test |
 | `src/solarcast/models/lgbm.py` | The model and its backtest |
+| `src/solarcast/pipeline.py` | Daily job: new data, forecast, scores |
 | `notebooks/01_eda.ipynb` | Data exploration |
 | `Docs/PROGRESS_LOG.md` | Decisions, results and open issues |
 
