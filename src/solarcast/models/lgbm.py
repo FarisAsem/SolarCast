@@ -22,11 +22,19 @@ from solarcast.baselines import build_baseline_frame
 from solarcast.evaluate import BASELINES, capacity_for_hours, print_scores, walk_forward
 from solarcast.features import TARGET, load_model_data
 
-# Common starting values, not tuned. Any tuning must use months *before* the
-# test months, otherwise the test results are no longer honest.
+# Chosen by walk-forward on Dec 2024 - Nov 2025, the 12 months *before* the
+# test months. Tuning on the test months would make their results dishonest.
 PARAMS = {
+    "objective": "mae",  # learn what we measure: absolute, not squared, errors
     "n_estimators": 500,  # number of trees
     "learning_rate": 0.05,  # how much of the remaining error each tree corrects
+    # The next settings keep trees simple and different from each other, so
+    # they learn patterns instead of memorising single hours.
+    "num_leaves": 15,
+    "min_child_samples": 100,  # each leaf must cover at least 100 hours
+    "colsample_bytree": 0.5,  # each tree sees a random half of the features
+    "subsample": 0.8,  # and a random 80% of the hours
+    "subsample_freq": 1,
     "random_state": 42,
     "n_jobs": 2,  # CPU threads; with all of them, parallel runs block each other
     "verbose": -1,

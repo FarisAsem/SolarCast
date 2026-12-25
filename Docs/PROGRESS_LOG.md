@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 25 December 2026 (first LightGBM result)_
+_Last updated: 25 December 2026 (LightGBM improved)_
 
 ## Current status
 - **Phase:** 3 – LightGBM + MVP
-- **Overall:** Phases 1 and 2 are complete. The first, untuned LightGBM model halves the error of persistence (nMAE 2.3% against 4.6%). The official forecast is at 1.2%.
+- **Overall:** Phases 1 and 2 are complete. LightGBM has a 59% lower error than persistence (nMAE 1.9% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -49,6 +49,12 @@ _Last updated: 25 December 2026 (first LightGBM result)_
 | Seasonal naive | 4,504 | 6,644 | 4.4% | 0.05 |
 | **LightGBM** | **2,342** | **3,462** | **2.3%** | **0.51** |
 | Official | 1,250 | 1,813 | 1.2% | 0.74 |
+- [x] **LightGBM improved.** New features: snowfall of the last 3 and 7 days, and recent yield (generation per unit of forecast radiation over the last 7 and 30 full days, up to D-2). New settings: absolute-error objective, simpler trees. 17 variants were compared on Dec 2024 - Nov 2025 only; the chosen one was then run on the test year once:
+
+| LightGBM | Validation nMAE (Dec 2024 - Nov 2025) | Test nMAE (Dec 2025 - Nov 2026) | Test MAE (MW) | Test RMSE (MW) | Skill vs persistence |
+|---|---|---|---|---|---|
+| First version | 2.14% | 2.28% | 2,342 | 3,462 | 0.51 |
+| **Improved** | **2.06%** | **1.9%** | **1,940** | **2,896** | **0.59** |
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -76,6 +82,7 @@ _Last updated: 25 December 2026 (first LightGBM result)_
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 25 Dec 2026 | Recent yield as a feature instead of correcting SMARD's capacity by hand | It measures what the panels really delivered, so it can pick up outdated capacity figures, snow cover and switched-off plants without knowing the cause. Differences between variants on the validation months were small (2.05% - 2.14%); repeating one variant with another column order moved it by 0.01 points |
 | 24 Dec 2026 | Training weather = forecasts made **48 hours** before (`_previous_day2`), replacing `_previous_day1` | Open-Meteo defines `_previous_day1` as predicted 24 hours before the valid time, so the values for D after 08:00 UTC are newer than our cutoff on D-1 (leakage). 48 hours is always old enough. The cost: results look slightly worse than with the forecast we would really have |
 | 24 Dec 2026 | Radiation and snowfall must be moved **one hour earlier** before joining with generation; cloud cover and temperature stay | Open-Meteo's docs give radiation as the mean, and snowfall as the sum, of the *preceding* hour, while SMARD labels the start of the hour. On 3,581 daylight hours (Jan–Sep 2024) the correlation with generation rises from 0.904 to 0.981 |
 | 11 Sep 2026 | `.github/workflows/` left empty for now (no `.gitkeep`) | The GitHub CLI token only has `repo` scope, not `workflow` — pushing any file under that path (even a placeholder) is rejected. Revisit when Phase 5 actually adds workflow YAML (`gh auth refresh -s workflow`) |
@@ -101,13 +108,14 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
-- **LightGBM misses snow:** in January 2026 its nMAE is 2.4% (official: 0.8%). The largest misses are on cold days during or just after snowfall, probably snow lying on the panels. The model only sees snowfall in the same hour. Idea: add the snowfall of the last few days.
-- **LightGBM forecasts too high from January to September 2026** (by 1 to 2.7 points of capacity factor). Possible cause: SMARD's yearly capacity jumped from 86 to 103 GW in January 2026, which lowers the capacity factor compared with the training years. Not confirmed.
-- **Tune only on months before December 2025.** The test months have now been looked at, so improvements must be chosen on earlier months, and tested on these once.
+- **January is still the weakest month against the official forecast** (2.0% against 0.8%; the first version had 2.4%), and forecasts are still too high there by 1.5 points of capacity factor.
+- **The test year is not completely untouched:** the ideas for snow and recent yield came from looking at the first model's errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
+- **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
+- **Next possible gain is better weather input,** not more tuning: more variants gave almost nothing. Ideas: more locations, or ECMWF's 00 UTC run from the Single Runs API. V2.
 - **Training weather is older than live weather:** in Phase 5 the live forecast at 08:00 UTC will be fresher than the 48-hour forecasts used in training. Decide then which one the daily pipeline uses, and compare.
 - **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. Improve LightGBM: snow of the last days, then the bias. Choose on walk-forward months before December 2025, then test once
-2. README v1: problem, data, method, results table, limitations, credits
-3. Make the repo public
+1. README v1: problem, data, method, results table, limitations, credits
+2. Merge to `main`, make the repo public
+3. Phase 4: comparison with an LSTM (optional TensorFlow install)

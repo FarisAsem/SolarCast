@@ -17,7 +17,12 @@ import duckdb
 import pandas as pd
 import pvlib
 
-from solarcast.baselines import load_hourly_series, persistence, seasonal_naive
+from solarcast.baselines import (
+    LAST_FULL_DAY_LAG_DAYS,
+    load_hourly_series,
+    persistence,
+    seasonal_naive,
+)
 from solarcast.config import Location, load_settings
 from solarcast.evaluate import capacity_for_hours
 
@@ -37,6 +42,10 @@ INSTANT_VARIABLES = ["cloud_cover", "temperature_2m"]
 # Below this clear-sky radiation (W/m2) the sun is so low that dividing by
 # it gives meaningless ratios.
 MIN_CLEAR_SKY = 20
+
+# Look-back windows in days, chosen on months before the test year.
+SNOW_DAYS = (3, 7)
+YIELD_DAYS = (7, 30)
 
 
 def weather_features(weather: pd.DataFrame) -> pd.DataFrame:
@@ -94,13 +103,44 @@ def calendar_features(hours: pd.DatetimeIndex) -> pd.DataFrame:
     )
 
 
+def snow_features(snowfall: pd.Series) -> pd.DataFrame:
+    """Forecast snowfall (cm) added up over the last few days.
+
+    Snow keeps covering the panels after it has stopped falling, which the
+    snowfall of a single hour can't show.
+    """
+    return pd.DataFrame({f"snow_{n}d": snowfall.rolling(f"{n}D").sum() for n in SNOW_DAYS})
+
+
+def recent_yield(radiation: pd.Series, past_capacity_factor: pd.Series) -> pd.DataFrame:
+    """Generation per unit of forecast radiation over the last full days.
+
+    Low when snow covers the panels or plants are switched off, high when
+    more panels exist than the yearly capacity figure says. For target day D
+    the newest day used is D-2 (hard rule 3).
+    """
+    past = pd.DataFrame({"generated": past_capacity_factor, "radiation": radiation}).dropna()
+    daily = past.groupby(past.index.floor("D")).sum()
+    days = radiation.index.floor("D")
+    daily = daily.reindex(pd.date_range(days.min(), days.max(), freq="D"))
+
+    columns = {}
+    for n in YIELD_DAYS:
+        window = daily.rolling(n, min_periods=1).sum().shift(LAST_FULL_DAY_LAG_DAYS)
+        columns[f"yield_{n}d"] = (window["generated"] / window["radiation"]).reindex(days)
+    return pd.DataFrame(
+        {name: column.to_numpy() for name, column in columns.items()}, radiation.index
+    )
+
+
 def build_features(
     weather: pd.DataFrame, past_capacity_factor: pd.Series, locations: tuple[Location, ...]
 ) -> pd.DataFrame:
     """All model inputs, one row per hour in `weather`.
 
     Works for training and for tomorrow's forecast: hours in `weather` may
-    lie beyond the end of `past_capacity_factor`.
+    lie beyond the end of `past_capacity_factor`. Include at least 32 days of
+    weather before the target day, so the look-back windows are filled.
     """
     features = weather_features(weather)
     hours = features.index
@@ -114,7 +154,10 @@ def build_features(
 
     features["last_full_day"] = persistence(past_capacity_factor, target_index=hours)
     features["last_7_full_days"] = seasonal_naive(past_capacity_factor, target_index=hours)
-    return features
+
+    snow = snow_features(features["snowfall"])
+    yields = recent_yield(features["shortwave_radiation"], past_capacity_factor)
+    return features.join([snow, yields])
 
 
 def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:

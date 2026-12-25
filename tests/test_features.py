@@ -107,6 +107,30 @@ def test_mean_is_missing_if_one_location_is_missing():
     assert temperature.isna().tolist() == [hour == 5 for hour in range(24)]
 
 
+# --- snow and recent yield ---------------------------------------------------
+
+
+def test_snow_adds_up_over_the_last_days():
+    hours = _hours("2024-01-01", 10)
+    snowfall = pd.Series(0.0, index=hours)
+    snowfall.loc["2024-01-02T10:00Z"] = 2.0
+    snow = ft.snow_features(snowfall)
+    assert snow.loc["2024-01-02T09:00Z"].tolist() == [0, 0]
+    assert snow.loc["2024-01-05T09:00Z"].tolist() == [2, 2]
+    assert snow.loc["2024-01-05T10:00Z"].tolist() == [0, 2]  # 3 days are over
+
+
+def test_recent_yield_uses_full_days_up_to_two_days_before():
+    hours = _hours("2024-06-01", 12)
+    radiation = pd.Series(100.0, index=hours)
+    generated = pd.Series(0.2, index=hours)
+    generated.loc["2024-06-10"] = 0.9
+    result = ft.recent_yield(radiation, generated)["yield_7d"]
+    # 10 June is the last full day when 12 June is forecast, but not 11 June.
+    assert result.loc["2024-06-11"].to_numpy() == pytest.approx(0.2 / 100)
+    assert result.loc["2024-06-12"].to_numpy() == pytest.approx((6 * 0.2 + 0.9) / 7 / 100)
+
+
 # --- sun and calendar --------------------------------------------------------
 
 
