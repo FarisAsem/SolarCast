@@ -14,6 +14,7 @@ Print the walk-forward results next to the baselines (about 20 seconds):
 
 from __future__ import annotations
 
+import duckdb
 import pandas as pd
 from lightgbm import LGBMRegressor
 
@@ -57,22 +58,29 @@ def fit_predict(train_data: pd.DataFrame, test_features: pd.DataFrame) -> pd.Ser
     return predict(train(train_data), test_features)
 
 
+def backtest(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Walk-forward predictions in MW for the last 12 months.
+
+    Returns build_baseline_frame's columns for those hours, plus lgbm_mw.
+    """
+    capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
+    capacity_factor = walk_forward(load_model_data(con), TARGET, fit_predict)
+    frame = build_baseline_frame(con).reindex(capacity_factor.index)
+    frame["lgbm_mw"] = capacity_factor * capacity_for_hours(capacity, frame.index)
+    return frame
+
+
 def main() -> None:
-    """Walk-forward over the last 12 months, scored next to the baselines."""
+    """Print the backtest scores next to the baselines."""
     if not storage.DB_PATH.exists():
         raise SystemExit("No database yet. Run first: python -m solarcast.backfill")
 
     con = storage.connect(read_only=True)
     try:
-        data = load_model_data(con)
-        frame = build_baseline_frame(con)
+        frame = backtest(con)
         capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
     finally:
         con.close()
-
-    capacity_factor = walk_forward(data, TARGET, fit_predict)
-    frame = frame.reindex(capacity_factor.index)
-    frame["lgbm_mw"] = capacity_factor * capacity_for_hours(capacity, frame.index)
     print_scores(frame, capacity, [*BASELINES, "lgbm_mw"])
 
 

@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 25 December 2026 (LightGBM improved)_
+_Last updated: 25 December 2026 (README v1 written)_
 
 ## Current status
 - **Phase:** 3 – LightGBM + MVP
@@ -55,6 +55,7 @@ _Last updated: 25 December 2026 (LightGBM improved)_
 |---|---|---|---|---|---|
 | First version | 2.14% | 2.28% | 2,342 | 3,462 | 0.51 |
 | **Improved** | **2.06%** | **1.9%** | **1,940** | **2,896** | **0.59** |
+- [x] **README v1:** results, method, leakage design, limitations, how to run, credits. `scripts/readme_chart.py` draws its chart (the week with the median error)
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -116,6 +117,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. README v1: problem, data, method, results table, limitations, credits
-2. Merge to `main`, make the repo public
-3. Phase 4: comparison with an LSTM (optional TensorFlow install)
+1. Merge to `main`, choose a license, make the repo public
+2. Phase 4: comparison with an LSTM (optional TensorFlow install), error analysis
+3. Phase 5: daily pipeline with GitHub Actions, then the dashboard

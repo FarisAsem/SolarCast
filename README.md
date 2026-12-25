@@ -1,11 +1,123 @@
 # SolarCast DE
 
-Day-ahead solar power generation forecasting for Germany. See [Docs/PROJECT_PLAN.md](Docs/PROJECT_PLAN.md) for the full plan and [Docs/PROGRESS_LOG.md](Docs/PROGRESS_LOG.md) for current status.
+Forecasts how much solar power Germany will generate tomorrow, hour by hour, from weather forecasts.
+
+**Result:** over a 12-month backtest, the model's average error is **59% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
+
+![Actual solar generation, this project's forecast and the official forecast in a typical week](Docs/images/typical_week.png)
+
+_The week is chosen by a rule, not by eye: it is the one with the median error of all full weeks in the test year._
+
+## Why it matters
+
+Solar output changes with every cloud, and the grid must stay in balance at all times. Grid operators, power traders and battery operators therefore need to know today how much solar power arrives tomorrow. The task keeps growing: according to SMARD, Germany's installed solar capacity rose from 77 GW in 2024 to 103 GW in 2026.
+
+## Results
+
+Walk-forward backtest, December 2025 to November 2026, 4,632 daylight hours:
+
+| Forecast | MAE (MW) | RMSE (MW) | nMAE | Improvement over persistence (MAE) |
+|---|---:|---:|---:|---:|
+| Persistence (last full day) | 4,746 | 7,201 | 4.6% | – |
+| Seasonal naive (mean of the last 7 full days) | 4,504 | 6,644 | 4.4% | 5% |
+| **LightGBM (this project)** | **1,940** | **2,896** | **1.9%** | **59%** |
+| Official day-ahead forecast | 1,250 | 1,813 | 1.2% | 74% |
+
+- **MAE** is the average miss and **RMSE** gives large misses more weight. **nMAE** is the average miss as a share of installed capacity.
+- The model beats both simple baselines in each of the 12 months.
+- The official forecast is published by 18:00 on the day before. This project's cutoff is 08:00 UTC, so the official forecast can use newer weather data.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[SMARD<br>generation, capacity,<br>official forecast] --> C[(Raw files<br>one per month)]
+    B[Open-Meteo<br>archived weather<br>forecasts] --> C
+    C --> D[Cleaning and<br>quality checks]
+    D --> E[(DuckDB<br>hourly, UTC)]
+    E --> F[Features]
+    F --> G[LightGBM]
+    G --> H[Walk-forward<br>backtest]
+    E --> H
+```
+
+**Target.** The model predicts the *capacity factor*: generation divided by installed capacity. It stays comparable while Germany keeps adding panels. Multiplying by capacity gives MW.
+
+**Features**, for 10 locations across Germany:
+
+- Weather: radiation, cloud cover, temperature, and snowfall of the hour and the last 3 and 7 days
+- Sun: its height, the radiation a cloudless sky would give, and the ratio of forecast to cloudless radiation
+- Calendar: hour, day of the year, weekend
+- Past generation: the last full day and the average of the last 7
+- Recent yield: generation per unit of forecast radiation over the last 7 and 30 full days. It can show snow on the panels or an outdated capacity figure without knowing the cause
+
+**Testing.** Each test month is predicted by a model trained only on earlier data. Model settings and features were chosen on the 12 months *before* the test year.
+
+### Only data that existed at forecast time
+
+A backtest is worthless if the model sees information from the future. The forecast for day D counts as made at 08:00 UTC on the day before (D-1), so:
+
+- **Weather** inputs are archived *forecasts*, never observations, made 48 hours ahead. The archive's 24-hour forecasts look like the natural choice, but for an afternoon hour they were made in the afternoon of D-1, after the cutoff.
+- **Past generation** ends at D-2, the last complete day. This also applies to the baselines.
+- **Automated tests** change all generation from D-1 onwards and check that the features stay the same.
+
+### A hidden one-hour shift
+
+SMARD labels an hour by its start, while Open-Meteo reports radiation as the average of the *preceding* hour. Joining both on the timestamp pairs each hour with the wrong sunshine. Moving radiation one hour earlier raises its correlation with generation from 0.90 to 0.97. The [exploration notebook](notebooks/01_eda.ipynb) shows this and other findings.
+
+## Limitations
+
+- **Snow and winter:** January 2026 was the weakest month compared with the official forecast (nMAE 2.0% against 0.8%). The model predicted too much on cold days around snowfall.
+- **Older weather than necessary:** 48-hour forecasts are always safe to use, but at 08:00 UTC a real system would have fresher ones.
+- **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features came from the first model's errors in it. The choice between variants used earlier months only.
+- **Yearly capacity:** SMARD updates installed capacity once a year, and the backtest assumes each figure was known on 1 January.
+- **Undocumented source:** SMARD's download addresses are the ones its website uses. They could change without notice.
+
+## Run it yourself
+
+You need Python 3.12 or newer. No API keys are required.
+
+```bash
+git clone https://github.com/FarisAsem/solarcast.git
+cd solarcast
+python -m venv .venv
+```
+
+Activate the environment with `source .venv/bin/activate` (macOS, Linux) or `.venv\Scripts\Activate.ps1` (Windows PowerShell). Then:
+
+```bash
+pip install -e ".[dev]"
+python -m solarcast.backfill      # download the data (several minutes the first time)
+python -m solarcast.models.lgbm   # run the backtest and print the results
+pytest -q                         # run the tests (no internet needed)
+```
+
+The backfill loads all complete months up to today, so your numbers will cover a later period than the table above. To get the same period, use `python -m solarcast.backfill --end 2026-11-30` on a fresh copy.
+
+| Path | Content |
+|---|---|
+| `src/solarcast/ingest/` | Downloads from SMARD, Open-Meteo and Energy-Charts |
+| `src/solarcast/storage.py` | Cleaning, quality checks, DuckDB tables |
+| `src/solarcast/features.py` | Model inputs |
+| `src/solarcast/baselines.py`, `evaluate.py` | Baselines, metrics, walk-forward test |
+| `src/solarcast/models/lgbm.py` | The model and its backtest |
+| `notebooks/01_eda.ipynb` | Data exploration |
+| `Docs/PROGRESS_LOG.md` | Decisions, results and open issues |
+
+## What's next
+
+- Comparison with a neural network (LSTM)
+- Automatic daily forecast with GitHub Actions
+- Public Streamlit dashboard
 
 ## Data sources
 
-- Solar generation, official day-ahead forecast and installed capacity: Bundesnetzagentur | [SMARD.de](https://www.smard.de), CC BY 4.0
-- Day-ahead weather forecasts: [Open-Meteo](https://open-meteo.com), CC BY 4.0
-- Alternative generation source: [Energy-Charts.info](https://energy-charts.info) (Fraunhofer ISE), CC BY 4.0
+- Solar generation, official day-ahead forecast and installed capacity: Bundesnetzagentur | [SMARD.de](https://www.smard.de), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Weather forecasts: [Open-Meteo.com](https://open-meteo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Alternative generation source: [Energy-Charts.info](https://energy-charts.info) (Fraunhofer ISE), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
-_Full README (results, architecture, attribution) lands at the end of Phase 3._
+The data was converted to hourly UTC values and combined.
+
+## Author
+
+Faris Bani Hani · [GitHub](https://github.com/FarisAsem)
