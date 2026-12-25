@@ -13,6 +13,7 @@ dist/
 data/
 *.duckdb
 *.duckdb.wal
+pipeline.log
 
 # Notebooks
 .ipynb_checkpoints/

@@ -95,7 +95,7 @@ pytest -q                         # run the tests (no internet needed)
 
 The backfill loads all complete months up to today, so your numbers will cover a later period than the table above. To get the same period, use `python -m solarcast.backfill --end 2026-11-30` on a fresh copy.
 
-The daily job writes to `published/`. It only ever adds forecasts and never changes old ones, and it marks forecasts made after 08:00 UTC as late.
+GitHub Actions runs the daily job every morning and saves the results in `published/`. It only ever adds forecasts and never changes old ones, and it marks forecasts made after 08:00 UTC as late.
 
 | Path | Content |
 |---|---|
@@ -111,7 +111,6 @@ The daily job writes to `published/`. It only ever adds forecasts and never chan
 ## What's next
 
 - Comparison with a neural network (LSTM)
-- Automatic daily forecast with GitHub Actions
 - Public Streamlit dashboard
 
 ## Data sources

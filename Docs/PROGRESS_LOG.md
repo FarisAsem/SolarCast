@@ -120,6 +120,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Not confirmed yet:** that Open-Meteo returns `_previous_day2` for tomorrow (its daily limit blocked the test), and that SMARD has the last full day by 08:00 UTC. The job stops with a message in the first case, and warns in the second.
 
 ## Next 3 tasks
-1. Run the daily job once locally with live data
-2. GitHub Actions: the daily job in the morning, and tests on every push (needs the `workflow` token scope)
-3. Streamlit dashboard
+1. Watch the first automatic runs (`.github/workflows/daily_forecast.yml`): weather for tomorrow, and SMARD's last full day in the morning
+2. Streamlit dashboard
+3. Neural network comparison (Phase 4)
