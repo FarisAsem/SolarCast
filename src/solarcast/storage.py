@@ -10,7 +10,7 @@ writes four tables to data/processed/solarcast.duckdb:
 - capacity(month, installed_mw)            -- national installed PV, monthly
 - weather_da(location, hour_utc, ...)      -- per-location day-ahead weather
 
-Everything is stored in UTC (hard rule 1); convert to Europe/Berlin only for
+Everything is stored in UTC; convert to Europe/Berlin only for
 display.
 """
 
@@ -42,7 +42,7 @@ def connect(db_path: Path = DB_PATH, read_only: bool = False) -> duckdb.DuckDBPy
     DuckDB otherwise defaults a connection's TimeZone to whatever the OS is
     set to -- values are still stored
     correctly as UTC instants, but SELECT would *display* them shifted,
-    which defeats the point of hard rule 1. Every reader of this DB
+    which defeats the point of storing UTC. Every reader of this DB
     (pipeline, notebooks, the dashboard) should use this instead of calling
     duckdb.connect() directly.
     """
@@ -325,7 +325,7 @@ def build_database(
     Safe to re-run: each table is fully replaced from the current contents
     of data/raw/, so re-running after more months are cached just refreshes
     the tables. Returns one QualityReport per table so callers (and the
-    daily pipeline, later) can decide whether to alert on data issues.
+    daily pipeline) can decide whether to alert on data issues.
     """
     settings = settings or load_settings()
     db_path.parent.mkdir(parents=True, exist_ok=True)

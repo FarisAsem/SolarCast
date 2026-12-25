@@ -1,10 +1,10 @@
-"""LightGBM: the main forecasting model (PROJECT_PLAN.md section 7).
+"""LightGBM: the main forecasting model.
 
 LightGBM builds many small decision trees one after another; each new tree
 corrects the errors left by the ones before it. One model covers all 24
 hours, because the hour and the sun's height are features.
 
-It learns the capacity factor (hard rule 4). Predictions are multiplied by
+It learns the capacity factor, not MW. Predictions are multiplied by
 installed capacity to get MW.
 
 Print the walk-forward results next to the baselines (about 20 seconds):

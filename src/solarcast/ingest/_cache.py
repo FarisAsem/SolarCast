@@ -2,7 +2,7 @@
 
 One JSON file per calendar month, in one of two states:
 
-- ``2026-10.json``         -- final: the whole month, never refetched (hard rule 7)
+- ``2026-10.json``         -- final: the whole month, never refetched
 - ``2026-11.partial.json`` -- month still incomplete: refetched on every run
 
 Without the second state, a month fetched while still running would be

@@ -31,7 +31,6 @@ class Location:
 class ApiConfig:
     energy_charts_base: str
     smard_base: str
-    open_meteo_forecast_base: str
     open_meteo_previous_runs_base: str
 
 

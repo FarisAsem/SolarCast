@@ -29,7 +29,7 @@ from solarcast.ingest import open_meteo as om
 from solarcast.models import lgbm
 
 PUBLISHED_DIR = REPO_ROOT / "published"
-CUTOFF = dt.time(8, 0)  # UTC, on the day before the target day (hard rule 3)
+CUTOFF = dt.time(8, 0)  # UTC, on the day before the target day
 FORECASTS = [*BASELINES, "lgbm_mw"]
 
 

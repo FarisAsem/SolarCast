@@ -5,7 +5,7 @@ functions have the same names as in energy_charts.py, so storage.py and
 backfill.py can use either one (`power_source` in config/settings.yaml).
 
 SMARD has no official API documentation. These are the files its own charts
-load, checked with live calls on 2026-12-24 (hard rule 8):
+load, checked with live calls on 2026-12-24:
 
 - URL: <base>/<series>/DE/<series>_DE_<resolution>_<start in ms>.json
 - Hourly files hold one week each, starting Monday 00:00 Europe/Berlin.

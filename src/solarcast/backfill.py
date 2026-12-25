@@ -6,8 +6,8 @@ Run locally (not in CI) with:
     python -m solarcast.backfill --end 2025-06-30   # must be a month's last day
 
 Only *complete* calendar months are fetched, so the training history has a
-fixed, reproducible end. The current month is the daily pipeline's job
-(Phase 5); ingest/_cache.py refreshes it on every run.
+fixed, reproducible end. The current month is the daily pipeline's job;
+ingest/_cache.py refreshes it on every run.
 
 Safe to stop and re-run: final months are skipped, so a re-run only makes
 the calls that are still missing.

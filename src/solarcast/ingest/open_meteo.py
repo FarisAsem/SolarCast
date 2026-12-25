@@ -1,5 +1,4 @@
-"""Open-Meteo client: 48-hour-old weather forecasts (leakage-free training
-input) plus the live forecast used by the daily pipeline.
+"""Open-Meteo client: 48-hour-old weather forecasts, for training and for tomorrow.
 
 Why 48 hours (LEAD_DAYS = 2)? "<var>_previous_dayN" is the value predicted
 N x 24 hours before the hour it is valid for. We forecast day D at 08:00 UTC
@@ -7,25 +6,13 @@ on D-1. With N = 1 the value for 14:00 on D dates from 14:00 on D-1, which
 is after that cutoff. With N = 2 even the last value we need (stamped 00:00
 at the end of D) dates from 00:00 on D-1, 8 hours before the cutoff.
 
-Two things below were verified with live test calls rather than guessed
-(hard rule 8), because the Previous Runs API's docs page is a
-JS-driven request builder, not a static parameter table:
+Found with live test calls to the Previous Runs API:
 
-1. The Previous Runs API (previous-runs-api.open-meteo.com) is a
-   **rolling-window** endpoint, not a full archive back to Jan 2024 as
-   PROJECT_PLAN.md assumed. Its "<var>_previous_day1" series only has data
-   from ~2024-01-20 onward (confirmed 2026-09-11) -- config/settings.yaml's
-   start_date was updated to match.
-2. cloud_cover_low/mid/high and snow_depth are accepted as params but are
-   *always null* at the previous_day1 lead (confirmed across a 10-day
-   sample) -- likely not part of the archived model output for that lead
-   time. They're excluded from HOURLY_VARIABLES below rather than kept as
-   dead columns. cloud_cover (total) and snowfall do have real data.
-
-Multiple locations can be requested in one call via comma-separated
-latitude/longitude; the response is then a JSON list, one object per
-location, in the same order as requested (confirmed live). We use this to
-fetch all 10 locations per month in a single call.
+- Its data starts around 20 January 2024 (see start_date in settings.yaml).
+- cloud_cover_low/mid/high and snow_depth are accepted, but always null for
+  past forecasts, so they aren't used.
+- One call can cover several locations. The answer is then a list with one
+  object per location, in the order requested.
 """
 
 from __future__ import annotations
@@ -46,13 +33,9 @@ RAW_DIR = REPO_ROOT / "data" / "raw" / "open_meteo"
 LEAD_DAYS = 2
 CACHE_FOLDER = f"previous_runs_day{LEAD_DAYS}"
 
-# Open-Meteo's free tier is far less rate-limited than Energy-Charts
-# (10,000 calls/day), but we still pause briefly and cache raw responses
-# (hard rule 7).
+# Be polite to a free service: a short pause between calls.
 SLEEP_BETWEEN_CALLS_SECONDS = 0.5
 
-# Variables confirmed to carry data at the previous_day1 lead (see module
-# docstring point 2). For LEAD_DAYS = 2, check null_hours after the backfill.
 HOURLY_VARIABLES = [
     "shortwave_radiation",
     "direct_radiation",
@@ -91,23 +74,6 @@ def fetch_previous_runs(
     return get_with_retry(settings.api.open_meteo_previous_runs_base, params)
 
 
-def fetch_live_forecast(
-    locations: tuple[Location, ...], settings: Settings | None = None
-) -> list[dict]:
-    """Today's live forecast for all locations (used by the daily pipeline
-    from Phase 5 onward to get tomorrow's weather). No _previous_dayN
-    suffix here -- this *is* the current forecast run.
-    """
-    settings = settings or load_settings()
-    params = {
-        "latitude": ",".join(str(loc.lat) for loc in locations),
-        "longitude": ",".join(str(loc.lon) for loc in locations),
-        "hourly": ",".join(HOURLY_VARIABLES),
-        "timezone": "UTC",
-    }
-    return get_with_retry(settings.api.open_meteo_forecast_base, params)
-
-
 def fetch_range_chunked(
     locations: tuple[Location, ...],
     start_date: dt.date,
@@ -115,7 +81,7 @@ def fetch_range_chunked(
     settings: Settings | None = None,
 ) -> list[Path]:
     """Fetch the training weather for all locations, one calendar month at
-    a time. Complete months are fetched once and never again (hard rule 7); a
+    a time. Complete months are fetched once and never again; a
     month that is still incomplete is refreshed on every run (see
     ingest/_cache.py).
     """

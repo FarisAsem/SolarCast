@@ -1,14 +1,14 @@
-"""Metrics, daylight filter and walk-forward testing (PROJECT_PLAN.md section 7).
+"""Metrics, daylight filter and walk-forward testing.
 
 Three ideas keep the comparison between forecasts honest:
 
 1. Daylight only: night hours are trivially zero, so including them would
-   make every forecast look better than it is (hard rule 6).
+   make every forecast look better than it is.
 2. Same hours for everyone: an hour counts only if *every* forecast has a
    value for it. pandas skips NaN when averaging, so without this each
    forecast could silently be scored on a different set of hours.
 3. Walk-forward: a model is always tested on a month that comes after all
-   of its training data. Never a random split (hard rule 5).
+   of its training data. Never a random split.
 
 Print the baseline results table (needs the DuckDB built by the backfill):
 
@@ -168,7 +168,7 @@ def walk_forward(
 
     Training stops one full day before the test month: the forecast for the
     1st is made at ~08:00 UTC on the day before, when that day's generation
-    isn't known yet (hard rule 3).
+    isn't known yet.
     """
     predictions = []
     for month in last_months(data.index, n_months):

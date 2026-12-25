@@ -1,8 +1,7 @@
 """Energy-Charts API client: actuals, official day-ahead forecast, capacity.
 
 Endpoints and parameters below were verified against the live schema at
-https://api.energy-charts.info/openapi.json (hard rule 8: never
-guess API parameters).
+https://api.energy-charts.info/openapi.json.
 
 Energy-Charts has strict rate limits, so every fetch here:
 - is cached to disk (data/raw/energy_charts/<kind>/<YYYY-MM>.json) and never
@@ -83,7 +82,7 @@ def fetch_installed_capacity(settings: Settings | None = None) -> dict:
 def fetch_and_cache_capacity(settings: Settings | None = None, refresh: bool = False) -> Path:
     """Fetch /installed_power once and cache it as a single file.
 
-    Re-running just reuses the cache (hard rule 7), unless `refresh` is set.
+    Re-running just reuses the cache, unless `refresh` is set.
     """
     out_dir = RAW_DIR / "capacity"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -105,7 +104,7 @@ def fetch_range_chunked(
 ) -> list[Path]:
     """Fetch [start_date, end_date] one calendar month at a time, caching each.
 
-    Complete months are fetched once and never again (hard rule 7); a month
+    Complete months are fetched once and never again; a month
     that is still incomplete is refreshed on every run (see ingest/_cache.py).
     Returns the list of cache file paths for the range.
     """

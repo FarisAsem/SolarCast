@@ -1,10 +1,10 @@
-"""Benchmark forecasts every model has to beat (PROJECT_PLAN.md section 7).
+"""Benchmark forecasts every model has to beat.
 
 1. Persistence:     tomorrow's hour h = the last full day's hour h.
 2. Seasonal naive:  tomorrow's hour h = mean of hour h over the last 7 full days.
 3. Official:        the grid operators' day-ahead solar forecast (already in DuckDB).
 
-Leakage rule (hard rule 3): a forecast for target day D is made
+Leakage rule: a forecast for target day D is made
 at ~08:00 UTC on D-1. At that moment D-1 is only 8 hours old, so the last
 *complete* day of actuals is D-2, not D-1. Both naive baselines therefore
 look back from D-2 (LAST_FULL_DAY_LAG_DAYS = 2). Using D-1 would quietly
@@ -15,7 +15,7 @@ Hours are matched in UTC, not local time. The sun's position follows UTC
 far more closely than the Berlin wall clock, which jumps an hour at DST.
 
 All functions take and return pandas objects indexed by tz-aware UTC
-hourly timestamps (hard rule 1). Baselines are in MW, the same unit as the
+hourly timestamps. Baselines are in MW, the same unit as the
 actuals; capacity growth over a 2-8 day lookback is negligible, so there's
 no need to go through capacity factor here.
 """
@@ -32,7 +32,7 @@ SEASONAL_WINDOW_DAYS = 7
 def _check_utc_index(series: pd.Series) -> None:
     index = series.index
     if not isinstance(index, pd.DatetimeIndex) or str(index.tz) != "UTC":
-        raise ValueError("expected a tz-aware UTC DatetimeIndex (hard rule 1)")
+        raise ValueError("expected a tz-aware UTC DatetimeIndex")
 
 
 def _lagged(actual_mw: pd.Series, days: int) -> pd.Series:

@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "jupyter"]
-# TensorFlow is only needed from Phase 4 (LSTM/CNN-LSTM comparison) and has
+# TensorFlow is only needed for the neural network (models/lstm.py) and has
 # Windows-specific install quirks (no native GPU support since 2.10), so it's
 # kept out of the core install. Install with: pip install -e ".[dl]"
 dl = ["tensorflow"]

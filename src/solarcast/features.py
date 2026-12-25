@@ -2,7 +2,7 @@
 
 One row per hour, indexed by hour_utc (the *start* of the hour, like the
 generation data). Every feature for target day D must already be known at
-~08:00 UTC on D-1 (hard rule 3):
+~08:00 UTC on D-1:
 
 - Weather: a forecast, never an observation. Which forecast run it comes
   from is decided where the weather is downloaded (ingest/open_meteo.py).
@@ -118,7 +118,7 @@ def recent_yield(radiation: pd.Series, past_capacity_factor: pd.Series) -> pd.Da
 
     Low when snow covers the panels or plants are switched off, high when
     more panels exist than the yearly capacity figure says. For target day D
-    the newest day used is D-2 (hard rule 3).
+    the newest day used is D-2.
     """
     past = pd.DataFrame({"generated": past_capacity_factor, "radiation": radiation}).dropna()
     daily = past.groupby(past.index.floor("D")).sum()
