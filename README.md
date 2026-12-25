@@ -120,7 +120,7 @@ Activate the environment with `source .venv/bin/activate` (macOS, Linux) or `.ve
 ```bash
 pip install -e ".[dev]"
 python -m solarcast.backfill      # download the data (several minutes the first time)
-python -m solarcast.models.blend  # run the backtest and print the results (about 10 minutes)
+python -m solarcast.models.blend  # run the backtest (about 10 minutes)
 python -m solarcast.pipeline      # load new data and forecast tomorrow
 streamlit run app/streamlit_app.py  # open the dashboard
 pytest -q                         # run the tests (no internet needed)
