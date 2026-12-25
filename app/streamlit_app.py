@@ -24,7 +24,7 @@ DAYS_SHOWN = 30
 # Every forecast keeps its name and color in all charts.
 STYLE = {
     "actual": ("Actual", "#191919"),
-    "lgbm": ("SolarCast", "#257de0"),
+    "solarcast": ("SolarCast", "#257de0"),
     "official": ("Official forecast", "#f47230"),
     "seasonal_naive": ("Average of the last 7 days", "#00b894"),
     "persistence": ("Same as the last full day", "#9a9a9a"),
@@ -67,7 +67,7 @@ def line_chart(lines: dict[str, pd.Series], unit: str, value_format: str) -> go.
 def show_next_forecast(forecasts: pd.DataFrame) -> None:
     """The newest forecast as three key figures and a chart."""
     newest = forecasts[forecasts["made_at"] == forecasts["made_at"].max()]
-    power_gw = newest.set_index("hour_utc")["lgbm_mw"] / 1000
+    power_gw = newest.set_index("hour_utc")["solarcast_mw"] / 1000
     power_gw.index = power_gw.index.tz_convert(BERLIN)
     made_at = newest["made_at"].iloc[0].tz_convert(BERLIN)
     day = newest["hour_utc"].iloc[12]
@@ -82,7 +82,7 @@ def show_next_forecast(forecasts: pd.DataFrame) -> None:
     share.metric("Of installed capacity", f"{power_gw.max() / capacity_gw:.0%}")
     share.caption("in the highest hour")
 
-    st.plotly_chart(line_chart({"lgbm": power_gw}, "GW", ".1f"), width="stretch")
+    st.plotly_chart(line_chart({"solarcast": power_gw}, "GW", ".1f"), width="stretch")
     late = " It was made later than planned (after 08:00 UTC)." if newest["late"].any() else ""
     st.caption(f"Made on {made_at.day} {made_at:%B} at {made_at:%H:%M} German time.{late}")
 
@@ -100,7 +100,7 @@ def show_live_results(results: pd.DataFrame, metrics: pd.DataFrame) -> None:
     n_days = recent["day"].nunique()
 
     columns = st.columns(3)
-    for column, key in zip(columns, ["lgbm", "official", "persistence"]):
+    for column, key in zip(columns, ["solarcast", "official", "persistence"]):
         column.metric(STYLE[key][0], f"{average[key]:,.0f} MW")
     st.caption(
         f"Average error per daylight hour over {n_days} day{'s' if n_days > 1 else ''}. "
@@ -109,7 +109,7 @@ def show_live_results(results: pd.DataFrame, metrics: pd.DataFrame) -> None:
 
     hourly = results[results["hour_utc"].dt.tz_localize(None) >= first_day].set_index("hour_utc")
     hourly.index = hourly.index.tz_convert(BERLIN)
-    lines = {key: hourly[f"{key}_mw"] / 1000 for key in ["actual", "lgbm", "official"]}
+    lines = {key: hourly[f"{key}_mw"] / 1000 for key in ["actual", "solarcast", "official"]}
     st.plotly_chart(line_chart(lines, "GW", ".1f"), width="stretch")
 
 
@@ -122,7 +122,7 @@ def show_backtest(backtest: pd.DataFrame) -> None:
         "earlier data. The chart shows the average error as a share of installed capacity. "
         "Lower is better."
     )
-    keys = ["lgbm", "official", "seasonal_naive", "persistence"]
+    keys = ["solarcast", "official", "seasonal_naive", "persistence"]
     st.plotly_chart(line_chart({key: by_month[key] for key in keys}, "%", ".1f"), width="stretch")
     with st.expander("Show as a table"):
         table = by_month[keys].rename(columns={key: STYLE[key][0] for key in keys})
@@ -138,8 +138,8 @@ def main() -> None:
     st.set_page_config(page_title="SolarCast DE", page_icon="☀️")
     st.title("SolarCast DE")
     st.write(
-        "How much solar power will Germany generate tomorrow? A machine-learning model "
-        f"answers that every morning from weather forecasts. [How it works]({REPO_URL})"
+        "How much solar power will Germany generate tomorrow? Two machine-learning models "
+        f"answer that every morning from weather forecasts. [How it works]({REPO_URL})"
     )
 
     forecasts = read("forecasts.csv", ["hour_utc", "made_at"])

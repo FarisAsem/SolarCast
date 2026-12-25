@@ -13,9 +13,17 @@ from solarcast import pipeline, storage
 from solarcast.config import load_settings
 from solarcast.ingest import _http
 from solarcast.ingest import open_meteo as om
+from solarcast.models import lgbm, lstm
 
 SETTINGS = load_settings()
 NOW = pd.Timestamp("2024-06-20T07:40Z")  # the forecast is for 21 June
+
+
+@pytest.fixture(autouse=True)
+def fast_second_model(monkeypatch):
+    """Replace the LSTM with 90% of LightGBM's forecast. test_lstm.py tests the real one."""
+    monkeypatch.setattr(lstm, "train", lgbm.train)
+    monkeypatch.setattr(lstm, "predict", lambda model, x: lgbm.predict(model, x) * 0.9)
 
 
 @pytest.fixture
@@ -50,10 +58,12 @@ def con() -> duckdb.DuckDBPyConnection:
 def test_forecast_covers_tomorrow_and_looks_like_the_sun(con):
     forecast = pipeline.make_forecast(con, NOW)
     assert list(forecast.index) == list(pd.date_range("2024-06-21", periods=24, freq="h", tz="UTC"))
-    assert forecast["lgbm_mw"].idxmax().hour in (10, 11, 12)
-    assert forecast["lgbm_mw"].max() == pytest.approx(500, rel=0.1)
-    assert forecast["lgbm_mw"].iloc[[0, 1, 23]].tolist() == [0, 0, 0]  # night
+    assert forecast["solarcast_mw"].idxmax().hour in (10, 11, 12)
+    assert forecast["solarcast_mw"].max() == pytest.approx(500, rel=0.1)
+    assert forecast["solarcast_mw"].iloc[[0, 1, 23]].tolist() == [0, 0, 0]  # night
     assert not forecast["late"].any()
+    average = (forecast["lgbm_mw"] + forecast["lstm_mw"]) / 2
+    assert forecast["solarcast_mw"].tolist() == pytest.approx(average.tolist(), abs=0.1)
 
 
 def test_forecast_ignores_generation_of_the_day_it_is_made(con):
@@ -65,7 +75,7 @@ def test_forecast_ignores_generation_of_the_day_it_is_made(con):
     )
     after = pipeline.make_forecast(con, NOW + pd.Timedelta(hours=12))
     assert after["late"].all()
-    assert after["lgbm_mw"].tolist() == before["lgbm_mw"].tolist()
+    assert after["solarcast_mw"].tolist() == before["solarcast_mw"].tolist()
     assert after["actuals_until"].tolist() == before["actuals_until"].tolist()
 
 
@@ -79,7 +89,7 @@ def test_missing_last_day_gives_a_warning_but_still_a_forecast(con, capsys):
     con.execute("DELETE FROM actuals WHERE hour_utc >= '2024-06-19'")
     forecast = pipeline.make_forecast(con, NOW)
     assert "2024-06-19 is incomplete" in capsys.readouterr().out
-    assert forecast["lgbm_mw"].notna().all()
+    assert forecast["solarcast_mw"].notna().all()
     assert forecast["actuals_until"].iloc[0] == pd.Timestamp("2024-06-18T23:00Z")
 
 
@@ -92,13 +102,15 @@ def test_saved_forecasts_are_never_changed(con, tmp_path):
     assert pipeline.add_forecast(first, path)
     saved = path.read_bytes()
 
-    assert not pipeline.add_forecast(first.assign(lgbm_mw=1.0), path)  # same day again
+    assert not pipeline.add_forecast(first.assign(solarcast_mw=1.0), path)  # same day again
     assert path.read_bytes() == saved
 
     next_day = first.set_axis(first.index + pd.Timedelta(days=1)).rename_axis("hour_utc")
-    assert pipeline.add_forecast(next_day, path)
+    # Another column order must not mix up the values.
+    assert pipeline.add_forecast(next_day[next_day.columns[::-1]], path)
     assert path.read_bytes().startswith(saved)
     assert len(pipeline.read_forecasts(path)) == 48
+    assert (pipeline.read_forecasts(path)["capacity_mw"] == 1000).all()
 
 
 # --- scoring -----------------------------------------------------------------
@@ -108,7 +120,8 @@ def _forecast_for(day: str, con) -> pd.DataFrame:
     hours = pd.date_range(day, periods=24, freq="h", tz="UTC", name="hour_utc")
     official = con.execute("SELECT * FROM official_forecast").df().set_index("hour_utc")
     return pd.DataFrame(
-        {"lgbm_mw": official["solar_mw"].reindex(hours) + 10, "capacity_mw": 1000.0}, index=hours
+        {"solarcast_mw": official["solar_mw"].reindex(hours) + 10, "capacity_mw": 1000.0},
+        index=hours,
     )
 
 
@@ -118,8 +131,8 @@ def test_only_days_with_actuals_are_scored(con):
     assert metrics["day"].unique().tolist() == [dt.date(2024, 6, 19)]
     assert len(results) == 24
     errors = metrics.set_index("forecast")
-    assert errors.loc["lgbm", "mae_mw"] == pytest.approx(10)
-    assert errors.loc["lgbm", "nmae"] == pytest.approx(0.01)
+    assert errors.loc["solarcast", "mae_mw"] == pytest.approx(10)
+    assert errors.loc["solarcast", "nmae"] == pytest.approx(0.01)
     assert errors.loc["official", "mae_mw"] == 0
 
 

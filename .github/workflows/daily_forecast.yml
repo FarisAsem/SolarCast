@@ -44,6 +44,11 @@ jobs:
         shell: bash
         run: python -u -m solarcast.pipeline 2>&1 | tee pipeline.log
 
+      - name: Show the output on the run page
+        if: always()
+        run: |
+          { echo '```'; grep -vE "absl|oneDNN" pipeline.log | tail -n 20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Show the error on the run page
         if: failure()
         run: echo "::error::$(tail -n 4 pipeline.log | tr '\n' ' ' | cut -c1-900)"

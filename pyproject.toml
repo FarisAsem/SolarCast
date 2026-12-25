@@ -19,6 +19,7 @@ dependencies = [
     "pvlib",
     "lightgbm",
     "scikit-learn",
+    "tensorflow",
     "plotly",
     "matplotlib",
     "streamlit",
@@ -27,10 +28,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "jupyter"]
-# TensorFlow is only needed for the neural network (models/lstm.py) and has
-# Windows-specific install quirks (no native GPU support since 2.10), so it's
-# kept out of the core install. Install with: pip install -e ".[dl]"
-dl = ["tensorflow"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/solarcast"]

@@ -25,7 +25,7 @@ def _write_forecast(folder: Path) -> pd.DatetimeIndex:
             "late": False,
             "actuals_until": pd.Timestamp("2026-06-19T22:00Z"),
             "capacity_mw": 100_000.0,
-            "lgbm_mw": [0.0] * 11 + [40_000.0] + [0.0] * 12,
+            "solarcast_mw": [0.0] * 11 + [40_000.0] + [0.0] * 12,
         },
         index=hours,
     ).to_csv(folder / "forecasts.csv")
@@ -56,7 +56,7 @@ def test_first_day_shows_the_forecast_in_german_time(published):
 
 def test_scored_days_show_the_average_error(published):
     hours = _write_forecast(published)
-    names = ["persistence", "seasonal_naive", "official", "lgbm"]
+    names = ["persistence", "seasonal_naive", "official", "solarcast"]
     columns = {f"{name}_mw": 1.0 for name in ["actual", *names]}
     pd.DataFrame(columns, index=hours).to_csv(published / "results.csv")
     pd.DataFrame(

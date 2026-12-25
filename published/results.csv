@@ -1,1 +1,1 @@
-hour_utc,actual_mw,persistence_mw,seasonal_naive_mw,official_mw,lgbm_mw,capacity_mw
+hour_utc,actual_mw,persistence_mw,seasonal_naive_mw,official_mw,solarcast_mw,capacity_mw

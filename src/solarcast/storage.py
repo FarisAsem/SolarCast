@@ -31,6 +31,7 @@ from solarcast.ingest import open_meteo as om
 from solarcast.ingest import smard
 
 DB_PATH = REPO_ROOT / "data" / "processed" / "solarcast.duckdb"
+BACKTEST_PATH = DB_PATH.with_name("backtest.parquet")  # hourly, written by models/blend.py
 
 # Only used to *find* DST-switch days for the spot check -- storage stays UTC.
 BERLIN = "Europe/Berlin"

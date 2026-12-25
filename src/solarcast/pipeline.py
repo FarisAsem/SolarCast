@@ -7,6 +7,7 @@ forecast keeps it. Writes three small files, which the dashboard reads:
 
 - published/forecasts.csv -- one row per forecast hour. Rows are only ever
   added, never changed, so the file shows what was really predicted.
+  solarcast_mw is the forecast, lgbm_mw and lstm_mw are its two parts.
 - published/results.csv   -- every past forecast hour next to the actual
   generation, the baselines and the official forecast.
 - published/metrics.csv   -- error per day and forecast.
@@ -26,11 +27,11 @@ from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.evaluate import BASELINES, capacity_for_hours, daylight_mask, mae, nmae
 from solarcast.features import TARGET, WEATHER_VARIABLES, load_features
 from solarcast.ingest import open_meteo as om
-from solarcast.models import lgbm
+from solarcast.models import blend, lgbm, lstm
 
 PUBLISHED_DIR = REPO_ROOT / "published"
 CUTOFF = dt.time(8, 0)  # UTC, on the day before the target day
-FORECASTS = [*BASELINES, "lgbm_mw"]
+FORECASTS = [*BASELINES, "solarcast_mw"]
 
 
 def fetch_latest(today: dt.date, settings: Settings) -> None:
@@ -51,8 +52,8 @@ def fetch_latest(today: dt.date, settings: Settings) -> None:
 def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataFrame:
     """Train on everything up to two days before tomorrow, then forecast it.
 
-    Training takes seconds, so the model is trained fresh on every run and
-    never has to be saved.
+    Training takes about a minute, so the models are trained fresh on every
+    run and never have to be saved.
     """
     today = now.floor("D")
     tomorrow = today + pd.Timedelta(days=1)
@@ -71,8 +72,15 @@ def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataF
 
     capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
     capacity_mw = capacity_for_hours(capacity, hours)
-    capacity_factor = lgbm.predict(lgbm.train(past), features)
-    capacity_factor[~daylight_mask(hours, load_settings().locations)] = 0.0
+    predictions = pd.DataFrame(
+        {
+            "lgbm_mw": lgbm.predict(lgbm.train(past), features),
+            "lstm_mw": lstm.predict(lstm.train(past), features),
+        }
+    )
+    predictions[~daylight_mask(hours, load_settings().locations)] = 0.0
+    in_mw = predictions.mul(capacity_mw, axis=0)
+    in_mw["solarcast_mw"] = blend.combine(in_mw["lgbm_mw"], in_mw["lstm_mw"])
 
     return pd.DataFrame(
         {
@@ -80,10 +88,9 @@ def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataF
             "late": now > today + pd.Timedelta(hours=CUTOFF.hour),
             "actuals_until": past.index.max(),
             "capacity_mw": capacity_mw,
-            "lgbm_mw": (capacity_factor * capacity_mw).round(1),
         },
         index=hours,
-    )
+    ).join(in_mw.round(1))
 
 
 def read_forecasts(path: Path) -> pd.DataFrame:
@@ -98,9 +105,11 @@ def add_forecast(forecast: pd.DataFrame, path: Path) -> bool:
         path.parent.mkdir(parents=True, exist_ok=True)
         forecast.to_csv(path, lineterminator="\n")
         return True
-    if forecast.index.isin(read_forecasts(path).index).any():
+    saved = read_forecasts(path)
+    if forecast.index.isin(saved.index).any():
         return False
-    forecast.to_csv(path, mode="a", header=False, lineterminator="\n")
+    # Same column order as in the file, since the rows are added without a header.
+    forecast[saved.columns].to_csv(path, mode="a", header=False, lineterminator="\n")
     return True
 
 
@@ -112,7 +121,9 @@ def score(
     A day is scored once all of its daylight hours have a value for the
     actuals and for every forecast.
     """
-    results = build_baseline_frame(con).join(forecasts[["lgbm_mw", "capacity_mw"]], how="inner")
+    results = build_baseline_frame(con).join(
+        forecasts[["solarcast_mw", "capacity_mw"]], how="inner"
+    )
     daylight_hours = forecasts.index[daylight_mask(forecasts.index, settings.locations)]
 
     rows = []
@@ -154,7 +165,7 @@ def main() -> None:
 
     day = f"{forecast.index[0]:%Y-%m-%d}"
     if added:
-        peak = forecast["lgbm_mw"]
+        peak = forecast["solarcast_mw"]
         print(f"Forecast for {day}: peak {peak.max():,.0f} MW at {peak.idxmax():%H:%M} UTC")
         if forecast["late"].iloc[0]:
             print("Marked as late: made after 08:00 UTC")

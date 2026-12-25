@@ -1,8 +1,11 @@
 # SolarCast DE
 
-Forecasts how much solar power Germany will generate tomorrow, hour by hour, from weather forecasts.
+[![Tests](https://github.com/FarisAsem/SolarCast/actions/workflows/tests.yml/badge.svg)](https://github.com/FarisAsem/SolarCast/actions/workflows/tests.yml)
+[![Daily forecast](https://github.com/FarisAsem/SolarCast/actions/workflows/daily_forecast.yml/badge.svg)](https://github.com/FarisAsem/SolarCast/actions/workflows/daily_forecast.yml)
 
-**Result:** over a 12-month backtest, the model's average error is **59% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
+Forecasts how much solar power Germany will generate tomorrow, hour by hour, from weather forecasts. A new forecast is made and scored automatically every morning.
+
+**Result:** over a 12-month backtest, the average error is **62% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
 
 ![Actual solar generation, this project's forecast and the official forecast in a typical week](Docs/images/typical_week.png)
 
@@ -20,12 +23,23 @@ Walk-forward backtest, December 2025 to November 2026, 4,632 daylight hours:
 |---|---:|---:|---:|---:|
 | Persistence (last full day) | 4,746 | 7,201 | 4.6% | – |
 | Seasonal naive (mean of the last 7 full days) | 4,504 | 6,644 | 4.4% | 5% |
-| **LightGBM (this project)** | **1,940** | **2,896** | **1.9%** | **59%** |
+| LightGBM | 1,940 | 2,896 | 1.9% | 59% |
+| LSTM (neural network) | 1,835 | 2,747 | 1.8% | 61% |
+| **SolarCast: average of both** | **1,814** | **2,715** | **1.8%** | **62%** |
 | Official day-ahead forecast | 1,250 | 1,813 | 1.2% | 74% |
 
 - **MAE** is the average miss and **RMSE** gives large misses more weight. **nMAE** is the average miss as a share of installed capacity.
-- The model beats both simple baselines in each of the 12 months.
+- SolarCast beats both simple baselines in each of the 12 months.
+- Averaging the two models was chosen on the 12 months before the test year, where it lowered the error from 2.06% (LightGBM alone) to 1.93%.
 - The official forecast is published by 18:00 on the day before. This project's cutoff is 08:00 UTC, so the official forecast can use newer weather data.
+
+### Where the error comes from
+
+The [error analysis](notebooks/02_error_analysis.ipynb) looks behind the average:
+
+- **84% of the error is a whole day forecast too high or too low.** The shape of the day is mostly right. The amount of sunshine is what goes wrong.
+- **On the five worst days the official forecast was much closer.** This points to weather forecasts that changed in the last two days. Newer weather input is the most promising improvement, more than another model.
+- **The forecast is too high around noon,** by more than 1 GW on average. The cause is still open.
 
 ## How it works
 
@@ -37,8 +51,12 @@ flowchart LR
     D --> E[(DuckDB<br>hourly, UTC)]
     E --> F[Features]
     F --> G[LightGBM]
-    G --> H[Walk-forward<br>backtest]
-    E --> H
+    F --> H[LSTM]
+    G --> I[Average]
+    H --> I
+    I --> J[Walk-forward<br>backtest]
+    I --> K[Daily forecast<br>GitHub Actions]
+    K --> L[Dashboard<br>Streamlit]
 ```
 
 **Target.** The model predicts the *capacity factor*: generation divided by installed capacity. It stays comparable while Germany keeps adding panels. Multiplying by capacity gives MW.
@@ -50,6 +68,11 @@ flowchart LR
 - Calendar: hour, day of the year, weekend
 - Past generation: the last full day and the average of the last 7
 - Recent yield: generation per unit of forecast radiation over the last 7 and 30 full days. It can show snow on the panels or an outdated capacity figure without knowing the cause
+
+**Models.** Both learn from the same features:
+
+- **LightGBM** builds many small decision trees and predicts each hour on its own.
+- **The LSTM** is a small neural network that reads the 24 hours of a day as one sequence, forwards and backwards. Its result depends on random starting values: in the validation year, the same design scored between 1.98% and 2.07%. So three networks are trained and averaged.
 
 **Testing.** Each test month is predicted by a model trained only on earlier data. Model settings and features were chosen on the 12 months *before* the test year.
 
@@ -65,9 +88,18 @@ A backtest is worthless if the model sees information from the future. The forec
 
 SMARD labels an hour by its start, while Open-Meteo reports radiation as the average of the *preceding* hour. Joining both on the timestamp pairs each hour with the wrong sunshine. Moving radiation one hour earlier raises its correlation with generation from 0.90 to 0.97. The [exploration notebook](notebooks/01_eda.ipynb) shows this and other findings.
 
+## The daily job
+
+Every morning GitHub Actions loads the new data, trains both models again, forecasts the next day and scores the past forecasts. Two later runs step in if the first one fails.
+
+- **Forecasts are never changed afterwards.** New rows are added to [`published/forecasts.csv`](published/forecasts.csv) with the time they were made. A forecast made after 08:00 UTC is marked as late, and a missed day stays missing.
+- **The dashboard** shows the newest forecast, the forecasts of the last 30 days next to the real values, and the backtest.
+
+<img src="Docs/images/dashboard.png" alt="Dashboard with the forecast for the next day" width="560">
+
 ## Limitations
 
-- **Snow and winter:** January 2026 was the weakest month compared with the official forecast (nMAE 2.0% against 0.8%). The model predicted too much on cold days around snowfall.
+- **Snow:** after snowfall, the forecast is still about 13% too high on average. The test year has only 23 such days, so the snow features are hard to judge.
 - **Older weather than necessary:** 48-hour forecasts are always safe to use, but at 08:00 UTC a real system would have fresher ones.
 - **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features came from the first model's errors in it. The choice between variants used earlier months only.
 - **Yearly capacity:** SMARD updates installed capacity once a year, and the backtest assumes each figure was known on 1 January.
@@ -88,15 +120,20 @@ Activate the environment with `source .venv/bin/activate` (macOS, Linux) or `.ve
 ```bash
 pip install -e ".[dev]"
 python -m solarcast.backfill      # download the data (several minutes the first time)
-python -m solarcast.models.lgbm   # run the backtest and print the results
+python -m solarcast.models.blend  # run the backtest and print the results (about 10 minutes)
 python -m solarcast.pipeline      # load new data and forecast tomorrow
-streamlit run app/streamlit_app.py   # open the dashboard
+streamlit run app/streamlit_app.py  # open the dashboard
 pytest -q                         # run the tests (no internet needed)
 ```
 
 The backfill loads all complete months up to today, so your numbers will cover a later period than the table above. To get the same period, use `python -m solarcast.backfill --end 2026-11-30` on a fresh copy.
 
-GitHub Actions runs the daily job every morning and saves the results in `published/`. It only ever adds forecasts and never changes old ones, and it marks forecasts made after 08:00 UTC as late.
+Or open the dashboard with Docker:
+
+```bash
+docker build -t solarcast .
+docker run -p 8501:8501 solarcast     # then open http://localhost:8501
+```
 
 | Path | Content |
 |---|---|
@@ -104,16 +141,17 @@ GitHub Actions runs the daily job every morning and saves the results in `publis
 | `src/solarcast/storage.py` | Cleaning, quality checks, DuckDB tables |
 | `src/solarcast/features.py` | Model inputs |
 | `src/solarcast/baselines.py`, `evaluate.py` | Baselines, metrics, walk-forward test |
-| `src/solarcast/models/lgbm.py` | The model and its backtest |
+| `src/solarcast/models/` | LightGBM, LSTM, their average and the backtest |
 | `src/solarcast/pipeline.py` | Daily job: new data, forecast, scores |
 | `app/streamlit_app.py` | Dashboard, reads only `published/` |
 | `.github/workflows/` | Daily forecast, and tests on every push |
-| `notebooks/01_eda.ipynb` | Data exploration |
+| `notebooks/` | Data exploration and error analysis |
 | `Docs/PROGRESS_LOG.md` | Decisions, results and open issues |
 
 ## What's next
 
-- Comparison with a neural network (LSTM)
+- Newer weather forecasts as input
+- Find out why the forecast is too high around noon
 - Put the dashboard online
 
 ## Data sources

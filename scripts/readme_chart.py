@@ -1,8 +1,9 @@
 """Draw the README chart: actual generation and forecasts in a typical week.
 
 "Typical" is chosen by a rule, not by eye: of all full weeks in the test
-year, the one whose LightGBM error is the median. Run after the backfill:
+year, the one whose error is the median. Run after the backtest:
 
+    python -m solarcast.models.blend
     python scripts/readme_chart.py
 """
 
@@ -12,22 +13,21 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from solarcast import storage
 from solarcast.config import REPO_ROOT
-from solarcast.models.lgbm import backtest
+from solarcast.storage import BACKTEST_PATH
 
 OUTPUT = REPO_ROOT / "Docs" / "images" / "typical_week.png"
 LINES = {
     "actual_mw": ("Actual", "#191919"),
-    "lgbm_mw": ("LightGBM (this project)", "#257de0"),
+    "solarcast_mw": ("SolarCast (this project)", "#257de0"),
     "official_mw": ("Official forecast", "#f47230"),
 }
 MUTED = "#666666"
 
 
 def typical_week(frame: pd.DataFrame) -> pd.DataFrame:
-    """The full Monday-Sunday week with the median LightGBM error."""
-    error = (frame["lgbm_mw"] - frame["actual_mw"]).abs()
+    """The full Monday-Sunday week with the median error."""
+    error = (frame["solarcast_mw"] - frame["actual_mw"]).abs()
     monday = frame.index.floor("D") - pd.to_timedelta(frame.index.day_of_week, unit="D")
     weeks = error.groupby(monday).agg(["mean", "size"])
     ranked = weeks[weeks["size"] == 7 * 24].sort_values("mean")
@@ -62,7 +62,5 @@ def draw(week: pd.DataFrame) -> None:
 
 
 if __name__ == "__main__":
-    con = storage.connect(read_only=True)
-    draw(typical_week(backtest(con)))
-    con.close()
+    draw(typical_week(pd.read_parquet(BACKTEST_PATH)))
     print(f"Saved {OUTPUT.relative_to(REPO_ROOT)}")
