@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 25 December 2026 (daily job written)_
+_Last updated: 25 December 2026 (daily forecast runs automatically, dashboard written)_
 
 ## Current status
 - **Phase:** 5 – automation + dashboard (moved ahead of Phase 4, the neural network)
@@ -57,6 +57,8 @@ _Last updated: 25 December 2026 (daily job written)_
 | **Improved** | **2.06%** | **1.9%** | **1,940** | **2,896** | **0.59** |
 - [x] **README v1:** results, method, leakage design, limitations, how to run, credits. `scripts/readme_chart.py` draws its chart (the week with the median error)
 - [x] **Daily job** (`pipeline.py`): loads new data, trains on everything up to D-2, forecasts tomorrow and scores past days. Writes `published/forecasts.csv` (rows are only added), `results.csv` and `metrics.csv`. Replayed on 10 past days: MAE 2,215 MW against 2,246 MW in the backtest for the same hours
+- [x] **GitHub Actions:** tests on every push, and the daily forecast. The first automatic run worked on 25 December 2026 (forecast for 26 December, marked as late). It confirmed that Open-Meteo returns `_previous_day2` for tomorrow
+- [x] **Dashboard** (`app/streamlit_app.py`): next forecast, last 30 days against actuals and the official forecast, and the backtest by month. Not online yet
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -117,9 +119,9 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Next possible gain is better weather input,** not more tuning: more variants gave almost nothing. Ideas: more locations, or ECMWF's 00 UTC run from the Single Runs API. V2.
 - **Daily job uses the same 48-hour forecasts as training.** Fresher forecasts may be better. Try them once the live results are running.
-- **Not confirmed yet:** that Open-Meteo returns `_previous_day2` for tomorrow (its daily limit blocked the test), and that SMARD has the last full day by 08:00 UTC. The job stops with a message in the first case, and warns in the second.
+- **Not confirmed yet:** that SMARD has the last full day by about 07:00 UTC. If not, the job warns and forecasts without it. Check `actuals_until` in `published/forecasts.csv` after a few mornings.
 
 ## Next 3 tasks
-1. Watch the first automatic runs (`.github/workflows/daily_forecast.yml`): weather for tomorrow, and SMARD's last full day in the morning
-2. Streamlit dashboard
+1. Put the dashboard on Streamlit Community Cloud and link it in the README
+2. Check the first week of automatic forecasts
 3. Neural network comparison (Phase 4)

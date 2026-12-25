@@ -20,8 +20,18 @@ from lightgbm import LGBMRegressor
 
 from solarcast import storage
 from solarcast.baselines import build_baseline_frame
-from solarcast.evaluate import BASELINES, capacity_for_hours, print_scores, walk_forward
+from solarcast.config import REPO_ROOT, load_settings
+from solarcast.evaluate import (
+    BASELINES,
+    capacity_for_hours,
+    daylight_mask,
+    print_scores,
+    score_by_month,
+    walk_forward,
+)
 from solarcast.features import TARGET, load_model_data
+
+BACKTEST_PATH = REPO_ROOT / "published" / "backtest.csv"
 
 # Chosen by walk-forward on Dec 2024 - Nov 2025, the 12 months *before* the
 # test months. Tuning on the test months would make their results dishonest.
@@ -71,7 +81,7 @@ def backtest(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 
 def main() -> None:
-    """Print the backtest scores next to the baselines."""
+    """Print the backtest scores next to the baselines and save them by month."""
     if not storage.DB_PATH.exists():
         raise SystemExit("No database yet. Run first: python -m solarcast.backfill")
 
@@ -81,7 +91,13 @@ def main() -> None:
         capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
     finally:
         con.close()
-    print_scores(frame, capacity, [*BASELINES, "lgbm_mw"])
+    forecasts = [*BASELINES, "lgbm_mw"]
+    print_scores(frame, capacity, forecasts)
+
+    # The dashboard shows these monthly scores.
+    frame = frame[daylight_mask(frame.index, load_settings().locations)]
+    by_month = score_by_month(frame, capacity_for_hours(capacity, frame.index), forecasts)
+    by_month[["mae_mw", "nmae"]].round(5).to_csv(BACKTEST_PATH, lineterminator="\n")
 
 
 if __name__ == "__main__":

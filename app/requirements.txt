@@ -1,0 +1,4 @@
+# Only what the dashboard needs. Streamlit Community Cloud reads this file.
+pandas
+plotly
+streamlit
