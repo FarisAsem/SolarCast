@@ -23,3 +23,18 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t solarcast .
+      - name: The daily job can start
+        run: docker run --rm solarcast python -c "import solarcast.pipeline"
+      - name: The dashboard answers
+        run: |
+          docker run -d --name dashboard -p 8501:8501 solarcast
+          curl --fail --silent --retry 20 --retry-delay 1 --retry-all-errors \
+            http://localhost:8501/_stcore/health
+          docker logs dashboard
