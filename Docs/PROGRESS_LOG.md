@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 24 December 2026 (EDA notebook and features.py written; weather switched to 48-hour forecasts)_
+_Last updated: 25 December 2026 (first LightGBM result)_
 
 ## Current status
-- **Phase:** 2 – EDA + baselines
-- **Overall:** Phase 1 is complete: all data is loaded on the development PC and the quality checks are clean. Phase 2 has its baseline results; the EDA notebook is written and needs one run on the full weather data.
+- **Phase:** 3 – LightGBM + MVP
+- **Overall:** Phases 1 and 2 are complete. The first, untuned LightGBM model halves the error of persistence (nMAE 2.3% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -38,6 +38,17 @@ _Last updated: 24 December 2026 (EDA notebook and features.py written; weather s
 - [x] **Phase 1 complete:** full data load on the development PC (Jan 2024 – Nov 2026). Generation, forecast and capacity are clean. Weather has 4,440 null hours, all before the archive starts on 19 January 2024, 12:00 UTC
 - [x] `notebooks/01_eda.ipynb`: profile by season, weather/generation alignment, generation vs radiation, capacity and capacity factor, correlation by location. Tested on all generation data but only Jan–Sep 2024 weather
 - [x] `features.py`: weather moved by one hour, pvlib sun position and clear-sky radiation, calendar, generation up to D-2. `load_model_data()` returns features plus target. `tests/test_features.py` has 10 tests, including two for leakage
+- [x] **48-hour weather loaded** (on two machines, same result): 4,680 null hours, all before the archive starts on 20 January 2024, 12:00 UTC. No gaps after that
+- [x] **EDA done on all data**, notebook saved with plots. Moving radiation one hour earlier raises the correlation with generation from 0.899 to 0.973 (13,463 daylight hours)
+- [x] `models/lgbm.py`: train, predict, and `python -m solarcast.models.lgbm` for the results table. Save/load comes with the daily pipeline (Phase 5)
+- [x] **First LightGBM result** (untuned, walk-forward, 4,632 daylight hours, Dec 2025 - Nov 2026):
+
+| Forecast | MAE (MW) | RMSE (MW) | nMAE | Skill vs persistence |
+|---|---|---|---|---|
+| Persistence | 4,746 | 7,201 | 4.6% | 0.00 |
+| Seasonal naive | 4,504 | 6,644 | 4.4% | 0.05 |
+| **LightGBM** | **2,342** | **3,462** | **2.3%** | **0.51** |
+| Official | 1,250 | 1,813 | 1.2% | 0.74 |
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -90,11 +101,13 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
-- **48-hour weather not loaded yet:** Open-Meteo's daily limit blocked every test from the test machine, so it is unconfirmed that all six variables have `_previous_day2` data and when it starts. Check the `weather_da` report after the reload. The correlations in this log (0.904 -> 0.981) come from the old 24-hour forecasts.
+- **LightGBM misses snow:** in January 2026 its nMAE is 2.4% (official: 0.8%). The largest misses are on cold days during or just after snowfall, probably snow lying on the panels. The model only sees snowfall in the same hour. Idea: add the snowfall of the last few days.
+- **LightGBM forecasts too high from January to September 2026** (by 1 to 2.7 points of capacity factor). Possible cause: SMARD's yearly capacity jumped from 86 to 103 GW in January 2026, which lowers the capacity factor compared with the training years. Not confirmed.
+- **Tune only on months before December 2025.** The test months have now been looked at, so improvements must be chosen on earlier months, and tested on these once.
 - **Training weather is older than live weather:** in Phase 5 the live forecast at 08:00 UTC will be fresher than the 48-hour forecasts used in training. Decide then which one the daily pipeline uses, and compare.
 - **Live forecast needs one extra day:** the radiation for 23:00 is stamped 00:00 the next day, so the daily pipeline (Phase 5) must also request the day after the target day.
 
 ## Next 3 tasks
-1. Run `python -m solarcast.backfill` to load the 48-hour weather
-2. Run `notebooks/01_eda.ipynb` on it and commit the notebook with its plots
-3. Phase 3: `models/lgbm.py`, tested with `evaluate.walk_forward()` against the baselines
+1. Improve LightGBM: snow of the last days, then the bias. Choose on walk-forward months before December 2025, then test once
+2. README v1: problem, data, method, results table, limitations, credits
+3. Make the repo public

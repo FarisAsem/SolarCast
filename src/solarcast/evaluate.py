@@ -173,7 +173,19 @@ def walk_forward(
     return pd.concat(predictions)
 
 
-# --- Baseline results table --------------------------------------------------
+# --- Results table -----------------------------------------------------------
+
+
+def print_scores(frame: pd.DataFrame, capacity: pd.DataFrame, forecasts: list[str]) -> None:
+    """Print scores overall and by month, for the daylight hours in `frame`."""
+    frame = frame[daylight_mask(frame.index, load_settings().locations)]
+    capacity_mw = capacity_for_hours(capacity, frame.index)
+
+    print(f"Daylight hours, {frame.index[0]:%Y-%m-%d} to {frame.index[-1]:%Y-%m-%d} (UTC)\n")
+    print(score_forecasts(frame, capacity_mw, forecasts).round(3).to_string())
+    print("\nnMAE by month")
+    by_month = score_by_month(frame, capacity_mw, forecasts)
+    print(by_month["nmae"].unstack("forecast").round(4).to_string())
 
 
 def main() -> None:
@@ -191,14 +203,7 @@ def main() -> None:
     # The baselines need no training, but models will be tested on these
     # months, so the baselines are scored on the same ones.
     frame = frame[_month_of(frame.index).isin(last_months(frame.index))]
-    frame = frame[daylight_mask(frame.index, load_settings().locations)]
-    capacity_mw = capacity_for_hours(capacity, frame.index)
-
-    print(f"Daylight hours, {frame.index[0]:%Y-%m-%d} to {frame.index[-1]:%Y-%m-%d} (UTC)\n")
-    print(score_forecasts(frame, capacity_mw, BASELINES).round(3).to_string())
-    print("\nnMAE by month")
-    by_month = score_by_month(frame, capacity_mw, BASELINES)
-    print(by_month["nmae"].unstack("forecast").round(4).to_string())
+    print_scores(frame, capacity, BASELINES)
 
 
 if __name__ == "__main__":
