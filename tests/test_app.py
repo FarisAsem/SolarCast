@@ -50,8 +50,8 @@ def test_first_day_shows_the_forecast_in_german_time(published):
     (published / "metrics.csv").write_text("day,forecast,mae_mw,nmae\n")
     app = _run()
     assert "Sunday, 21 June 2026" in app.header[0].value
-    assert [metric.value for metric in app.metric] == ["40.0 GW", "40 GWh"]
-    assert "13:00" in app.caption[0].value  # 11:00 UTC in summer
+    assert [metric.value for metric in app.metric] == ["40.0 GW", "40 GWh", "40%"]
+    assert "13:00" in app.metric[0].label  # 11:00 UTC in summer
     assert "The last forecasts" not in [header.value for header in app.header]
 
 
@@ -68,9 +68,9 @@ def test_scored_days_show_the_average_error(published):
         ]
     ).to_csv(published / "metrics.csv", index=False)
     values = {metric.label: metric.value for metric in _run().metric}
-    assert values["SolarCast"] == "6,000 MW"
-    assert values["Official forecast"] == "4,500 MW"
-    assert values["Same as the last full day"] == "1,500 MW"
+    assert values["SolarCast"] == "6.00 GW"
+    assert values["Official forecast"] == "4.50 GW"
+    assert values["Same as the last full day"] == "1.50 GW"
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_headline_compares_with_the_last_full_day(backtest):
 def test_forecast_is_compared_with_the_same_time_last_year(backtest):
     _write_forecast(backtest)
     # 40 GWh against (40 + 60 + 20) / 3 = 40 GWh per day last year.
-    assert _run().metric[2].value == "+0%"
+    assert any("About as much" in block.value for block in _run().markdown)
 
 
 def test_buttons_and_date_field_choose_the_day(backtest):
@@ -114,4 +114,4 @@ def test_buttons_and_date_field_choose_the_day(backtest):
     app = app.date_input[0].set_value(dt.date(2025, 6, 20)).run()
     assert not app.exception
     assert app.subheader[0].value == "Friday, 20 June 2025"
-    assert app.metric[0].value == "1,000 MW"
+    assert app.metric[0].value == "1.00 GW"
