@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from solarcast.evaluate import walk_forward
+from solarcast.evaluate import last_months, walk_forward
 from solarcast.features import TARGET
 from solarcast.models import lgbm
 
@@ -20,7 +20,7 @@ def data() -> pd.DataFrame:
 
 
 def test_model_learns_a_simple_relationship_in_walk_forward(data):
-    prediction = walk_forward(data, TARGET, lgbm.fit_predict, n_months=1)
+    prediction = walk_forward(data, TARGET, lgbm.fit_predict, last_months(data.index, 1))
     assert prediction.index[0] == pd.Timestamp("2024-08-01", tz="UTC")
     assert (prediction - data[TARGET].reindex(prediction.index)).abs().mean() < 0.01
 

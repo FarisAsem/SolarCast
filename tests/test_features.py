@@ -39,6 +39,11 @@ def _past(hours: pd.DatetimeIndex) -> pd.Series:
     return pd.Series(np.random.default_rng(1).uniform(0, 1, len(hours)), index=hours)
 
 
+def _features(weather: pd.DataFrame, past_mw: pd.Series, capacity=1.0) -> pd.DataFrame:
+    hours = pd.DatetimeIndex(weather["hour_utc"].unique())
+    return ft.build_features(weather, past_mw, pd.Series(capacity, index=hours), LOCATIONS)
+
+
 # --- leakage -----------------------------------------------------------------
 
 
@@ -47,10 +52,10 @@ def test_generation_from_the_day_before_or_later_cannot_change_the_features():
     # happens on 11 or 12 June must not be visible in its features.
     hours = _hours("2024-06-01", 12)
     weather, past = _weather(hours), _past(hours)
-    before = ft.build_features(weather, past, LOCATIONS).loc["2024-06-12"]
+    before = _features(weather, past).loc["2024-06-12"]
 
     past.loc["2024-06-11":] = 99.0
-    after = ft.build_features(weather, past, LOCATIONS).loc["2024-06-12"]
+    after = _features(weather, past).loc["2024-06-12"]
 
     pd.testing.assert_frame_equal(before, after)
 
@@ -58,7 +63,7 @@ def test_generation_from_the_day_before_or_later_cannot_change_the_features():
 def test_features_for_tomorrow_need_no_generation_from_today():
     hours = _hours("2024-06-01", 12)
     past = _past(hours).loc[:"2024-06-10"]  # nothing known for 11 and 12 June
-    tomorrow = ft.build_features(_weather(hours), past, LOCATIONS).loc["2024-06-12"]
+    tomorrow = _features(_weather(hours), past).loc["2024-06-12"]
 
     assert tomorrow[["last_full_day", "last_7_full_days"]].notna().all().all()
     assert tomorrow["last_full_day"].tolist() == past.loc["2024-06-10"].tolist()
@@ -66,7 +71,7 @@ def test_features_for_tomorrow_need_no_generation_from_today():
 
 def test_target_is_not_among_the_features():
     hours = _hours("2024-06-01", 3)
-    assert ft.TARGET not in ft.build_features(_weather(hours), _past(hours), LOCATIONS)
+    assert ft.TARGET not in _features(_weather(hours), _past(hours))
 
 
 # --- alignment ---------------------------------------------------------------
@@ -131,6 +136,16 @@ def test_recent_yield_uses_full_days_up_to_two_days_before():
     assert result.loc["2024-06-12"].to_numpy() == pytest.approx((6 * 0.2 + 0.9) / 7 / 100)
 
 
+def test_new_capacity_figure_does_not_look_like_a_change_of_the_panels():
+    # Capacity is updated from 1000 to 1250 MW on 10 June, with steady generation.
+    hours = _hours("2024-06-01", 15)
+    capacity = np.where(hours < pd.Timestamp("2024-06-10", tz="UTC"), 1000.0, 1250.0)
+    result = _features(_weather(hours), pd.Series(500.0, index=hours), capacity)
+    for column in ["last_full_day", "last_7_full_days"]:
+        assert (result.loc["2024-06-09", column] == 0.5).all()
+        assert (result.loc["2024-06-10":, column] == 0.4).all()  # at once, not after days
+
+
 # --- sun and calendar --------------------------------------------------------
 
 
@@ -145,7 +160,7 @@ def test_sun_is_down_at_night_and_highest_around_noon():
 
 def test_clear_sky_index_is_missing_when_the_sun_is_too_low():
     hours = _hours("2024-06-05", 1)
-    result = ft.build_features(_weather(hours), _past(_hours("2024-06-01", 3)), LOCATIONS)
+    result = _features(_weather(hours), _past(_hours("2024-06-01", 3)))
     low_sun = result["clear_sky_radiation"] <= ft.MIN_CLEAR_SKY
     assert low_sun.any()
     assert result.loc[low_sun, "clear_sky_index"].isna().all()

@@ -113,14 +113,14 @@ def snow_features(snowfall: pd.Series) -> pd.DataFrame:
     return pd.DataFrame({f"snow_{n}d": snowfall.rolling(f"{n}D").sum() for n in SNOW_DAYS})
 
 
-def recent_yield(radiation: pd.Series, past_capacity_factor: pd.Series) -> pd.DataFrame:
-    """Generation per unit of forecast radiation over the last full days.
+def recent_yield(radiation: pd.Series, past_mw: pd.Series) -> pd.DataFrame:
+    """MW generated per unit of forecast radiation over the last full days.
 
     Low when snow covers the panels or plants are switched off, high when
     more panels exist than the yearly capacity figure says. For target day D
     the newest day used is D-2.
     """
-    past = pd.DataFrame({"generated": past_capacity_factor, "radiation": radiation}).dropna()
+    past = pd.DataFrame({"generated": past_mw, "radiation": radiation}).dropna()
     daily = past.groupby(past.index.floor("D")).sum()
     days = radiation.index.floor("D")
     daily = daily.reindex(pd.date_range(days.min(), days.max(), freq="D"))
@@ -135,13 +135,17 @@ def recent_yield(radiation: pd.Series, past_capacity_factor: pd.Series) -> pd.Da
 
 
 def build_features(
-    weather: pd.DataFrame, past_capacity_factor: pd.Series, locations: tuple[Location, ...]
+    weather: pd.DataFrame,
+    past_mw: pd.Series,
+    capacity_mw: pd.Series,
+    locations: tuple[Location, ...],
 ) -> pd.DataFrame:
     """All model inputs, one row per hour in `weather`.
 
     Works for training and for tomorrow's forecast: hours in `weather` may
-    lie beyond the end of `past_capacity_factor`. Include at least 32 days of
-    weather before the target day, so the look-back windows are filled.
+    lie beyond the end of `past_mw`, the generation so far. Include at least 32
+    days of weather before the target day, so the look-back windows are filled.
+    `capacity_mw` is the installed capacity for every hour in `weather`.
     """
     features = weather_features(weather)
     hours = features.index
@@ -153,12 +157,15 @@ def build_features(
     index = features["shortwave_radiation"] / clear_sky.where(clear_sky > MIN_CLEAR_SKY)
     features["clear_sky_index"] = index.clip(upper=1.5)
 
-    features["last_full_day"] = persistence(past_capacity_factor, target_index=hours)
-    features["last_7_full_days"] = seasonal_naive(past_capacity_factor, target_index=hours)
+    # Past generation is divided by the capacity of the *target* day. With the
+    # capacity of its own day, the yearly update on 1 January would look like
+    # a sudden change of the weather or the panels.
+    past = recent_yield(features["shortwave_radiation"], past_mw)
+    past["last_full_day"] = persistence(past_mw, target_index=hours)
+    past["last_7_full_days"] = seasonal_naive(past_mw, target_index=hours)
+    past = past.div(capacity_mw.reindex(hours), axis=0)
 
-    snow = snow_features(features["snowfall"])
-    yields = recent_yield(features["shortwave_radiation"], past_capacity_factor)
-    return features.join([snow, yields])
+    return features.join([snow_features(features["snowfall"]), past])
 
 
 def load_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -170,9 +177,10 @@ def load_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
     weather = con.execute("SELECT * FROM weather_da").df()
 
-    capacity_factor = actual_mw / capacity_for_hours(capacity, actual_mw.index)
-    data = build_features(weather, capacity_factor, load_settings().locations)
-    data[TARGET] = capacity_factor.reindex(data.index)
+    hours = pd.DatetimeIndex(weather["hour_utc"].unique()).sort_values()
+    capacity_mw = capacity_for_hours(capacity, hours)
+    data = build_features(weather, actual_mw, capacity_mw, load_settings().locations)
+    data[TARGET] = actual_mw.reindex(data.index) / capacity_mw
     return data
 
 

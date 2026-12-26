@@ -7,7 +7,7 @@ forecast keeps it. Writes three small files, which the dashboard reads:
 
 - published/forecasts.csv -- one row per forecast hour. Rows are only ever
   added, never changed, so the file shows what was really predicted.
-  solarcast_mw is the forecast, lgbm_mw and lstm_mw are its two parts.
+  solarcast_mw is the forecast, lgbm_mw and lstm_mw are the two models in it.
 - published/results.csv   -- every past forecast hour next to the actual
   generation, the baselines and the official forecast.
 - published/metrics.csv   -- error per day and forecast.
@@ -27,7 +27,7 @@ from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.evaluate import BASELINES, capacity_for_hours, daylight_mask, mae, nmae
 from solarcast.features import TARGET, WEATHER_VARIABLES, load_features
 from solarcast.ingest import open_meteo as om
-from solarcast.models import blend, lgbm, lstm
+from solarcast.models import blend
 
 PUBLISHED_DIR = REPO_ROOT / "published"
 CUTOFF = dt.time(8, 0)  # UTC, on the day before the target day
@@ -50,47 +50,43 @@ def fetch_latest(today: dt.date, settings: Settings) -> None:
 
 
 def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataFrame:
-    """Train on everything up to two days before tomorrow, then forecast it.
+    """Forecast tomorrow, using generation up to two days before it.
 
-    Training takes about a minute, so the models are trained fresh on every
-    run and never have to be saved.
+    Does the same as the backtest: the models are trained on everything before
+    tomorrow's month, and the level correction learns from the forecasts since
+    the month before. Training takes a minute or two, so no model is saved.
     """
     today = now.floor("D")
     tomorrow = today + pd.Timedelta(days=1)
     hours = pd.date_range(tomorrow, periods=24, freq="h", name="hour_utc")
 
-    data = load_features(con)
-    features = data.reindex(hours).drop(columns=TARGET)
-    if features[WEATHER_VARIABLES].isna().any(axis=None):
+    data = load_features(con).dropna(subset=WEATHER_VARIABLES)
+    if not hours.isin(data.index).all():
         raise SystemExit(f"No complete weather forecast for {tomorrow:%Y-%m-%d} yet. Try later.")
+    data = data[data.index <= hours[-1]]
+    data.loc[data.index >= today, TARGET] = float("nan")  # today isn't over yet
 
-    past = data[data.index < today].dropna(subset=[TARGET, *WEATHER_VARIABLES])
+    actuals_until = data[TARGET].last_valid_index()
     last_full_day = tomorrow - pd.Timedelta(days=LAST_FULL_DAY_LAG_DAYS)
     # The hours after 20:00 UTC are dark, so they may be missing.
-    if past.index.max() < last_full_day + pd.Timedelta(hours=20):
+    if actuals_until < last_full_day + pd.Timedelta(hours=20):
         print(f"WARNING: generation for {last_full_day:%Y-%m-%d} is incomplete")
 
+    month = tomorrow.tz_localize(None).to_period("M")
+    forecast = blend.forecast_months(data, [month - 1, month]).reindex(hours)
+    forecast[~daylight_mask(hours, load_settings().locations)] = 0.0
     capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
     capacity_mw = capacity_for_hours(capacity, hours)
-    predictions = pd.DataFrame(
-        {
-            "lgbm_mw": lgbm.predict(lgbm.train(past), features),
-            "lstm_mw": lstm.predict(lstm.train(past), features),
-        }
-    )
-    predictions[~daylight_mask(hours, load_settings().locations)] = 0.0
-    in_mw = predictions.mul(capacity_mw, axis=0)
-    in_mw["solarcast_mw"] = blend.combine(in_mw["lgbm_mw"], in_mw["lstm_mw"])
 
     return pd.DataFrame(
         {
             "made_at": now.floor("s"),
             "late": now > today + pd.Timedelta(hours=CUTOFF.hour),
-            "actuals_until": past.index.max(),
+            "actuals_until": actuals_until,
             "capacity_mw": capacity_mw,
         },
         index=hours,
-    ).join(in_mw.round(1))
+    ).join(forecast.mul(capacity_mw, axis=0).add_suffix("_mw").round(1))
 
 
 def read_forecasts(path: Path) -> pd.DataFrame:

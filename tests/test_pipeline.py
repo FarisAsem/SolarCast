@@ -28,8 +28,8 @@ def fast_second_model(monkeypatch):
 
 @pytest.fixture
 def con() -> duckdb.DuckDBPyConnection:
-    """50 days of sunshine-shaped data; weather until 22 June, actuals until 19 June."""
-    hours = pd.date_range("2024-05-01", "2024-06-22", freq="h", tz="UTC")
+    """12 weeks of sunshine-shaped data; weather until 22 June, actuals until 19 June."""
+    hours = pd.date_range("2024-04-01", "2024-06-22", freq="h", tz="UTC")
     sun = np.clip(np.sin((hours.hour + 0.5 - 4) / 15 * np.pi), 0, None)
     weather = pd.concat(
         [
@@ -47,7 +47,7 @@ def con() -> duckdb.DuckDBPyConnection:
     storage._write_table(con, "weather_da", weather)
     storage._write_table(con, "actuals", power[power["hour_utc"] < "2024-06-20"])
     storage._write_table(con, "official_forecast", power)
-    month = pd.to_datetime(["2024-05-01"], utc=True)
+    month = pd.to_datetime(["2024-04-01"], utc=True)
     storage._write_table(con, "capacity", pd.DataFrame({"month": month, "installed_mw": [1000.0]}))
     return con
 
@@ -62,8 +62,9 @@ def test_forecast_covers_tomorrow_and_looks_like_the_sun(con):
     assert forecast["solarcast_mw"].max() == pytest.approx(500, rel=0.1)
     assert forecast["solarcast_mw"].iloc[[0, 1, 23]].tolist() == [0, 0, 0]  # night
     assert not forecast["late"].any()
+    # The average is 5% too low here, so the level correction raises it.
     average = (forecast["lgbm_mw"] + forecast["lstm_mw"]) / 2
-    assert forecast["solarcast_mw"].tolist() == pytest.approx(average.tolist(), abs=0.1)
+    assert average.max() < forecast["solarcast_mw"].max() < 510
 
 
 def test_forecast_ignores_generation_of_the_day_it_is_made(con):

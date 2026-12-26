@@ -37,6 +37,7 @@ BERLIN = "Europe/Berlin"
 ACTUAL_SOLAR = 4068
 FORECAST_SOLAR = 125
 CAPACITY_SOLAR = 188
+DAY_AHEAD_PRICE = 4169
 
 SLEEP_BETWEEN_CALLS_SECONDS = 0.2
 
@@ -85,6 +86,15 @@ def fetch_actuals(start: dt.date, end: dt.date, settings: Settings | None = None
 def fetch_official_forecast(start: dt.date, end: dt.date, settings: Settings | None = None) -> dict:
     """Official day-ahead solar forecast by the grid operators, hourly."""
     return _fetch_days(FORECAST_SOLAR, start, end, settings or load_settings())
+
+
+def fetch_prices(start: dt.date, end: dt.date, settings: Settings | None = None) -> dict:
+    """Day-ahead power price for Germany and Luxembourg, hourly, in EUR/MWh.
+
+    Only for the error analysis: tomorrow's prices are published around noon,
+    after the forecast is made, so they can't be a model input.
+    """
+    return _fetch_days(DAY_AHEAD_PRICE, start, end, settings or load_settings())
 
 
 def fetch_and_cache_capacity(settings: Settings | None = None, refresh: bool = False) -> Path:

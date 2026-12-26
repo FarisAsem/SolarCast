@@ -127,7 +127,7 @@ def test_walk_forward_trains_only_on_what_was_known():
         assert "y" not in test.columns  # the answers are hidden
         return test["x"]
 
-    prediction = ev.walk_forward(data, "y", fit_predict, n_months=2)
+    prediction = ev.walk_forward(data, "y", fit_predict, ev.last_months(hours, 2))
 
     # The forecast for 1 March is made at 08:00 UTC on 29 February, so
     # training may go up to the end of 28 February and no further.
@@ -145,7 +145,7 @@ def test_walk_forward_without_training_data_fails_clearly():
     hours = _hours("2024-01-01", "2024-03-01")
     data = pd.DataFrame({"y": 1.0}, index=hours)
     with pytest.raises(ValueError, match="no training data"):
-        ev.walk_forward(data, "y", lambda train, test: test, n_months=2)
+        ev.walk_forward(data, "y", lambda train, test: test, ev.last_months(hours, 2))
 
 
 def test_last_months_skips_a_month_in_progress():

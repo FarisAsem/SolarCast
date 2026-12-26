@@ -158,9 +158,11 @@ def walk_forward(
     data: pd.DataFrame,
     target: str,
     fit_predict: Callable[[pd.DataFrame, pd.DataFrame], pd.Series],
-    n_months: int = TEST_MONTHS,
+    months: list[pd.Period] | None = None,
 ) -> pd.Series:
-    """Predict each of the last n_months with a model trained only on the past.
+    """Predict each month with a model trained only on the past.
+
+    `months` defaults to the last 12 complete ones.
 
     For every test month, fit_predict(train, test) trains on `train` and
     returns one prediction per row of `test`. The target column is removed
@@ -171,9 +173,9 @@ def walk_forward(
     isn't known yet.
     """
     predictions = []
-    for month in last_months(data.index, n_months):
+    for month in months or last_months(data.index):
         month_start = month.to_timestamp().tz_localize("UTC")
-        train = data[data.index < month_start - pd.Timedelta(days=1)]
+        train = data[data.index < month_start - pd.Timedelta(days=1)].dropna(subset=[target])
         test = data[_month_of(data.index) == month].drop(columns=target)
         if train.empty:
             raise ValueError(f"no training data before {month}; use fewer test months")

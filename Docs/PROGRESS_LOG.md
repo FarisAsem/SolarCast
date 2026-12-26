@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 26 December 2026 (LSTM, combined model, error analysis, Docker)_
+_Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
 
 ## Current status
 - **Phase:** 6 – polish. Phases 1 to 5 are done, except putting the dashboard online
-- **Overall:** SolarCast (average of LightGBM and an LSTM) has a 62% lower error than persistence (nMAE 1.8% against 4.6%). The official forecast is at 1.2%.
+- **Overall:** SolarCast (LightGBM and an LSTM averaged, then level-corrected) has a 63% lower error than persistence (nMAE 1.7% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -68,6 +68,18 @@ _Last updated: 26 December 2026 (LSTM, combined model, error analysis, Docker)_
 | **SolarCast (average of both)** | **1.93%** | **1,814** | **2,715** | **0.62** |
 - [x] **Daily job and dashboard use the combined forecast.** Replayed on 6 past days: MAE over all 24 hours 845 MW, against 896 MW in the backtest for the same hours. The first live forecast (for 26 December) was LightGBM alone
 - [x] **Error analysis** (`notebooks/02_error_analysis.ipynb`): 84% of the error is a whole day too high or too low, the official forecast was much closer on all five worst days, and the forecast is more than 1 GW too high around noon
+- [x] **Noon error** (more than 1 GW too high in the test year) found and more than halved, from 1,004 to 408 MW. Everything below was chosen on Dec 2024 - Nov 2025 and then run on the test year once:
+
+| Step | Validation nMAE | Test MAE (MW) | Test RMSE (MW) | Test noon bias (MW) |
+|---|---|---|---|---|
+| Before | 1.93% | 1,814 | 2,715 | 1,004 |
+| Past generation divided by the capacity of the target day | 1.92% | 1,802 | 2,685 | 1,026 |
+| **Level correction added** | **1.85%** | **1,750** | **2,596** | **408** |
+
+  - **Causes:** the level drifts (yearly capacity figure, more panels all the time), and generation is lower than expected when prices are zero or negative. At positive prices the noon bias is now 102 MW, at zero or negative prices 1,533 MW (official forecast: 1,060 MW)
+  - **Is the gain real?** On the validation year, resampling whole weeks gives a 95% range of 0.03 to 0.16 points for the level correction (average 0.09)
+  - **Cost:** April 2026 got worse (1.8% to 2.1%), because March had been far too high
+  - The daily job uses the same code as the backtest (`blend.forecast_months`). Replayed for 15 July and 1 November 2026: at most 61 MW apart in any hour
 - [x] **Docker image** for the dashboard and the daily job. GitHub builds and starts it on every push
 
 ## Decisions log
@@ -96,6 +108,9 @@ _Last updated: 26 December 2026 (LSTM, combined model, error analysis, Docker)_
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 26 Dec 2026 | Level correction with 21 days, plus 10 days counted as "no error" | Windows of 14 to 30 days gave almost the same result on the validation year (1.84% to 1.87%). The 10 neutral days keep a few unusual days from changing the forecast much |
+| 26 Dec 2026 | Past generation is divided by the capacity of the target day | Divided by its own day's capacity, generation seemed to jump on 1 January, when SMARD's figure rose from 86 to 103 GW |
+| 26 Dec 2026 | No prices or holidays as model inputs | Tested on the validation year with LightGBM (3 random starts): 2.02% to 2.03% against 2.02% without. Even tomorrow's real price, which isn't known at 08:00 UTC, only gives 1.99% |
 | 26 Dec 2026 | Forecast = plain 50/50 average of LightGBM and the LSTM | Every network tried gave a better result together with LightGBM than LightGBM alone. A fixed average has nothing to tune, so nothing can be fitted to the validation year |
 | 26 Dec 2026 | Average 3 networks with different random starts | The random start alone moves the validation nMAE by 0.1 to 0.2 points, more than most design changes. A single lucky run would have led to the wrong choice |
 | 26 Dec 2026 | 20 fixed training rounds instead of early stopping | Early stopping has to hold back the newest 45 days. With a fixed number the network learns from them too, and the result was better on the validation year |
@@ -116,19 +131,21 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 | Persistence | 4,746 | 4.6% | 0 | −2.80 |
 | Seasonal naive | 4,504 | 4.4% | 0.05 | −2.60 |
 | Official forecast | 1,250 | 1.2% | 0.74 | 0 |
-| LightGBM | 1,940 | 1.9% | 0.59 | −0.55 |
-| LSTM | 1,835 | 1.8% | 0.61 | −0.47 |
-| **SolarCast (average of both)** | **1,814** | **1.8%** | **0.62** | **−0.45** |
+| LightGBM | 1,936 | 1.9% | 0.59 | −0.55 |
+| LSTM | 1,824 | 1.8% | 0.62 | −0.46 |
+| Average of both | 1,802 | 1.8% | 0.62 | −0.44 |
+| **SolarCast (with level correction)** | **1,750** | **1.7%** | **0.63** | **−0.40** |
 
 ## Open issues / questions
 - The quality report flags issues, but the daily job continues anyway. It stops only if tomorrow's weather is incomplete.
 - **Official forecast has a head start (say so in the README):** according to SMARD, the grid operators publish it by 18:00 the day before, about 10 hours after our 08:00 UTC cutoff, so it can use newer weather forecasts than our model.
 - **Yearly capacity makes the capacity factor drift:** it rises slowly during each year as panels are added, then drops every January. Look at this in the EDA. Energy-Charts has monthly capacity, but its numbers are on a different scale (123 GW DC in April 2026 against SMARD's 103 GW), so don't mix them.
 - **SMARD's data addresses aren't officially documented** and could change without notice. If the load fails with 404 errors, check the addresses its website uses.
-- **Too high around noon:** by more than 1 GW on average in the test year, most of all in March 2026. In the validation year it was too high in June and July and too low in winter, so a fixed correction would be wrong. Possible reasons: plants switched off at negative prices, or power used on site. Not tested.
+- **Zero or negative prices:** the noon forecast is still about 1.5 GW too high in these hours (21% of noon hours). Plants being switched off is the likely reason, not a proven one. Wind forecasts could hint at such hours; not tested, because Open-Meteo answered too slowly. Little to gain: even the real price helps by only 0.03 points.
 - **Tried and left out:** giving recent data more weight in LightGBM (half-life of 90, 180 or 365 days). The combined forecast went from 1.93% to 1.91% on the validation year, too little for the extra setting.
-- **March 2026 is the weakest month** (nMAE 2.5%, official 1.1%). Two of the five worst days fall in it.
-- **The test year is not completely untouched:** the ideas for snow and recent yield came from looking at the first model's errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
+- **The level correction can overshoot** after a month that was far too high, as in April 2026.
+- **April 2026 is now the weakest month** (nMAE 2.1%, official 1.5%), followed by March (2.0%, official 1.1%).
+- **The test year is not completely untouched:** the ideas for snow, recent yield and the level correction came from looking at earlier errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Next possible gain is newer weather input,** not another model. Ideas: ECMWF's 00 UTC run from Open-Meteo's Single Runs API, more locations. V2.
 - **Not confirmed yet:** that SMARD has the last full day by about 07:00 UTC. If not, the job warns and forecasts without it. Check `actuals_until` in `published/forecasts.csv` after a few mornings.
@@ -136,4 +153,4 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 ## Next 3 tasks
 1. Put the dashboard on Streamlit Community Cloud and link it in the README
 2. Check the first week of automatic forecasts
-3. Look for the reason of the noon error
+3. Explain the whole project in interview style, module by module

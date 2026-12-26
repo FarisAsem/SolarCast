@@ -5,11 +5,11 @@
 
 Forecasts how much solar power Germany will generate tomorrow, hour by hour, from weather forecasts. A new forecast is made and scored automatically every morning.
 
-**Result:** over a 12-month backtest, the average error is **62% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
+**Result:** over a 12-month backtest, the average error is **63% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
 
 ![Actual solar generation, this project's forecast and the official forecast in a typical week](Docs/images/typical_week.png)
 
-_The week is chosen by a rule, not by eye: it is the one with the median error of all full weeks in the test year._
+_The week is chosen by a rule, not by eye: it is the one with the median error of all full weeks in the test year. In this particular week SolarCast was closer than the official forecast; over the whole year it is the other way round._
 
 ## Why it matters
 
@@ -23,23 +23,24 @@ Walk-forward backtest, December 2025 to November 2026, 4,632 daylight hours:
 |---|---:|---:|---:|---:|
 | Persistence (last full day) | 4,746 | 7,201 | 4.6% | – |
 | Seasonal naive (mean of the last 7 full days) | 4,504 | 6,644 | 4.4% | 5% |
-| LightGBM | 1,940 | 2,896 | 1.9% | 59% |
-| LSTM (neural network) | 1,835 | 2,747 | 1.8% | 61% |
-| **SolarCast: average of both** | **1,814** | **2,715** | **1.8%** | **62%** |
+| LightGBM | 1,936 | 2,884 | 1.9% | 59% |
+| LSTM (neural network) | 1,824 | 2,694 | 1.8% | 62% |
+| Average of both | 1,802 | 2,685 | 1.8% | 62% |
+| **SolarCast: average with level correction** | **1,750** | **2,596** | **1.7%** | **63%** |
 | Official day-ahead forecast | 1,250 | 1,813 | 1.2% | 74% |
 
 - **MAE** is the average miss and **RMSE** gives large misses more weight. **nMAE** is the average miss as a share of installed capacity.
 - SolarCast beats both simple baselines in each of the 12 months.
-- Averaging the two models was chosen on the 12 months before the test year, where it lowered the error from 2.06% (LightGBM alone) to 1.93%.
+- Both steps after LightGBM were chosen on the 12 months before the test year. There, averaging lowered the error from 2.05% to 1.92%, and the level correction lowered it to 1.85%.
 - The official forecast is published by 18:00 on the day before. This project's cutoff is 08:00 UTC, so the official forecast can use newer weather data.
 
 ### Where the error comes from
 
 The [error analysis](notebooks/02_error_analysis.ipynb) looks behind the average:
 
-- **84% of the error is a whole day forecast too high or too low.** The shape of the day is mostly right. The amount of sunshine is what goes wrong.
-- **On the five worst days the official forecast was much closer.** This points to weather forecasts that changed in the last two days. Newer weather input is the most promising improvement, more than another model.
-- **The forecast is too high around noon,** by more than 1 GW on average. The cause is still open.
+- **83% of the error is a whole day forecast too high or too low.** The shape of the day is mostly right. The amount of sunshine is what goes wrong.
+- **On the five worst days the official forecast missed by much less.** This points to weather forecasts that changed in the last two days. Newer weather input is the most promising improvement, more than another model.
+- **The forecast was 1 GW too high around noon.** The level correction brought this down to 0.4 GW. Most of the rest comes from hours with power prices of zero or below, when plants are probably switched off. Tomorrow's prices are not known yet when the forecast is made.
 
 ## How it works
 
@@ -54,8 +55,9 @@ flowchart LR
     F --> H[LSTM]
     G --> I[Average]
     H --> I
-    I --> J[Walk-forward<br>backtest]
-    I --> K[Daily forecast<br>GitHub Actions]
+    I --> M[Level<br>correction]
+    M --> J[Walk-forward<br>backtest]
+    M --> K[Daily forecast<br>GitHub Actions]
     K --> L[Dashboard<br>Streamlit]
 ```
 
@@ -73,6 +75,8 @@ flowchart LR
 
 - **LightGBM** builds many small decision trees and predicts each hour on its own.
 - **The LSTM** is a small neural network that reads the 24 hours of a day as one sequence, forwards and backwards. Its result depends on random starting values: in the validation year, the same design scored between 1.98% and 2.07%. So three networks are trained and averaged.
+
+**Level correction.** If the forecasts of the last 21 days were too high compared with what was generated, the next one is lowered, and the other way round. The level drifts because the capacity figure changes only once a year, while panels are added all the time. The correction is deliberately cautious: it adds 10 days without error, so a few unusual days change little.
 
 **Testing.** Each test month is predicted by a model trained only on earlier data. Model settings and features were chosen on the 12 months *before* the test year.
 
@@ -99,9 +103,10 @@ Every morning GitHub Actions loads the new data, trains both models again, forec
 
 ## Limitations
 
-- **Snow:** after snowfall, the forecast is still about 13% too high on average. The test year has only 23 such days, so the snow features are hard to judge.
+- **Snow:** after snowfall, the forecast is still about 8% too high on average. The test year has only 23 such days, so the snow features are hard to judge.
 - **Older weather than necessary:** 48-hour forecasts are always safe to use, but at 08:00 UTC a real system would have fresher ones.
-- **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features came from the first model's errors in it. The choice between variants used earlier months only.
+- **The correction can overshoot:** March 2026 was far too high, so the April forecasts were lowered too much. April got worse (1.8% to 2.1%), March better (2.5% to 2.0%).
+- **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features and for the level correction came from earlier errors in it. The choice between variants used earlier months only. The daily forecasts are the truly fresh test.
 - **Yearly capacity:** SMARD updates installed capacity once a year, and the backtest assumes each figure was known on 1 January.
 - **Undocumented source:** SMARD's download addresses are the ones its website uses. They could change without notice.
 
@@ -141,7 +146,7 @@ docker run -p 8501:8501 solarcast     # then open http://localhost:8501
 | `src/solarcast/storage.py` | Cleaning, quality checks, DuckDB tables |
 | `src/solarcast/features.py` | Model inputs |
 | `src/solarcast/baselines.py`, `evaluate.py` | Baselines, metrics, walk-forward test |
-| `src/solarcast/models/` | LightGBM, LSTM, their average and the backtest |
+| `src/solarcast/models/` | LightGBM, LSTM, the combined forecast and the backtest |
 | `src/solarcast/pipeline.py` | Daily job: new data, forecast, scores |
 | `app/streamlit_app.py` | Dashboard, reads only `published/` |
 | `.github/workflows/` | Daily forecast, and tests on every push |
@@ -151,13 +156,13 @@ docker run -p 8501:8501 solarcast     # then open http://localhost:8501
 ## What's next
 
 - Newer weather forecasts as input
-- Find out why the forecast is too high around noon
 - Put the dashboard online
 
 ## Data sources
 
 - Solar generation, official day-ahead forecast and installed capacity: Bundesnetzagentur | [SMARD.de](https://www.smard.de), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Weather forecasts: [Open-Meteo.com](https://open-meteo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Day-ahead power prices, for the error analysis only: Bundesnetzagentur | [SMARD.de](https://www.smard.de), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Alternative generation source: [Energy-Charts.info](https://energy-charts.info) (Fraunhofer ISE), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 The data was converted to hourly UTC values and combined.
