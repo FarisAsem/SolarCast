@@ -94,7 +94,7 @@ SMARD labels an hour by its start, while Open-Meteo reports radiation as the ave
 
 ## The daily job
 
-Every morning GitHub Actions loads the new data, trains both models again, forecasts the next day and scores the past forecasts. Two later runs step in if the first one fails.
+Every morning GitHub Actions loads the new data, trains both models again, forecasts the next day and scores the past forecasts. Three later runs step in if the first one fails or never starts.
 
 - **Forecasts are never changed afterwards.** New rows are added to [`published/forecasts.csv`](published/forecasts.csv) with the time they were made. A forecast made after 08:00 UTC is marked as late, and a missed day stays missing.
 - **The dashboard** shows the newest forecast, the forecasts of the last 30 days next to the real values, and the backtest.
@@ -107,6 +107,7 @@ Every morning GitHub Actions loads the new data, trains both models again, forec
 - **Older weather than necessary:** 48-hour forecasts are always safe to use, but at 08:00 UTC a real system would have fresher ones.
 - **The correction can overshoot:** March 2026 was far too high, so the April forecasts were lowered too much. April got worse (1.8% to 2.1%), March better (2.5% to 2.0%).
 - **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features and for the level correction came from earlier errors in it. The choice between variants used earlier months only. The daily forecasts are the truly fresh test.
+- **Yesterday's generation may be missing:** the backtest assumes it is known in the morning. On 26 December 2026 SMARD did not have it yet at 08:10 UTC, and it is not clear yet how often that happens. The job then forecasts without it. If it were always missing, the error would be about 1.5% higher (LightGBM on the 12 months before the test year).
 - **Yearly capacity:** SMARD updates installed capacity once a year, and the backtest assumes each figure was known on 1 January.
 - **Undocumented source:** SMARD's download addresses are the ones its website uses. They could change without notice.
 

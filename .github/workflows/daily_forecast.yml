@@ -3,9 +3,11 @@ name: Daily forecast
 on:
   schedule:
     # UTC. The first run makes the forecast. The others only matter if it
-    # failed: a day that already has a forecast keeps it.
-    - cron: "7 7 * * *"
-    - cron: "47 7 * * *"
+    # failed or never started: a day that already has a forecast keeps it.
+    # GitHub can start planned runs late, so begin well before 08:00.
+    - cron: "23 5 * * *"
+    - cron: "23 6 * * *"
+    - cron: "23 7 * * *"
     - cron: "7 11 * * *"
   workflow_dispatch: # start it by hand from the Actions tab
   push: # run once whenever this file changes, to test it

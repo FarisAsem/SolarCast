@@ -148,7 +148,8 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **The test year is not completely untouched:** the ideas for snow, recent yield and the level correction came from looking at earlier errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Next possible gain is newer weather input,** not another model. Ideas: ECMWF's 00 UTC run from Open-Meteo's Single Runs API, more locations. V2.
-- **Not confirmed yet:** that SMARD has the last full day by about 07:00 UTC. If not, the job warns and forecasts without it. Check `actuals_until` in `published/forecasts.csv` after a few mornings.
+- **SMARD's solar data can be a day late:** on 26 December at 08:10 UTC the last value was from 24 December, while wind, gas and the other series were up to date. One case only, so it may be a holiday problem. The job warns and forecasts without the missing day. If it were always missing, the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction). Check `actuals_until` in `published/forecasts.csv` for a week; if it is always late, move the look-back from D-2 to D-3 in the backtest too.
+- **The planned runs of 26 December (07:07 and 07:47 UTC) had not started by 08:10,** without an error from GitHub. The schedule now starts at 05:23. Check that it works on 27 December.
 
 ## Next 3 tasks
 1. Put the dashboard on Streamlit Community Cloud and link it in the README
