@@ -1,7 +1,8 @@
-"""The dashboard must work on day one, with no scores yet, and later with scores."""
+"""The dashboard must work with no data, with a forecast only, and with everything."""
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 
 import pandas as pd
@@ -49,9 +50,9 @@ def test_first_day_shows_the_forecast_in_german_time(published):
     (published / "metrics.csv").write_text("day,forecast,mae_mw,nmae\n")
     app = _run()
     assert "Sunday, 21 June 2026" in app.header[0].value
-    assert [metric.value for metric in app.metric] == ["40.0 GW", "40 GWh", "40%"]
+    assert [metric.value for metric in app.metric] == ["40.0 GW", "40 GWh"]
     assert "13:00" in app.caption[0].value  # 11:00 UTC in summer
-    assert "still waiting" in app.info[0].value
+    assert "The last forecasts" not in [header.value for header in app.header]
 
 
 def test_scored_days_show_the_average_error(published):
@@ -70,3 +71,47 @@ def test_scored_days_show_the_average_error(published):
     assert values["SolarCast"] == "6,000 MW"
     assert values["Official forecast"] == "4,500 MW"
     assert values["Same as the last full day"] == "1,500 MW"
+
+
+@pytest.fixture
+def backtest(published) -> Path:
+    """Three days in June 2025 with 2 daylight hours each. On the 21st SolarCast is far off."""
+    rows = []
+    for day, actual, solarcast in [(20, 20_000, 21_000), (21, 30_000, 15_000), (22, 10_000, 8_000)]:
+        for hour in (10, 11):
+            rows.append(
+                {
+                    "hour_utc": f"2025-06-{day} {hour}:00Z",
+                    "actual_mw": actual,
+                    "persistence_mw": actual + 12_000,
+                    "seasonal_naive_mw": actual + 12_000,
+                    "official_mw": actual + 500,
+                    "solarcast_mw": solarcast,
+                }
+            )
+    pd.DataFrame(rows).to_csv(published / "backtest_hourly.csv", index=False)
+    return published
+
+
+def test_headline_compares_with_the_last_full_day(backtest):
+    text = " ".join(block.value for block in _run().markdown)
+    assert "50% smaller" in text  # (1,000 + 15,000 + 2,000) / 3 = 6,000 against 12,000 MW
+
+
+def test_forecast_is_compared_with_the_same_time_last_year(backtest):
+    _write_forecast(backtest)
+    # 40 GWh against (40 + 60 + 20) / 3 = 40 GWh per day last year.
+    assert _run().metric[2].value == "+0%"
+
+
+def test_buttons_and_date_field_choose_the_day(backtest):
+    app = _run()
+    assert app.date_input[0].value == dt.date(2025, 6, 22)  # the day with the median error
+    buttons = {button.label: button for button in app.button}
+    app = buttons["Biggest miss"].click().run()
+    assert app.subheader[0].value == "Saturday, 21 June 2025"
+    assert any("60 GWh" in b.value and "50% too low" in b.value for b in app.markdown)
+    app = app.date_input[0].set_value(dt.date(2025, 6, 20)).run()
+    assert not app.exception
+    assert app.subheader[0].value == "Friday, 20 June 2025"
+    assert app.metric[0].value == "1,000 MW"

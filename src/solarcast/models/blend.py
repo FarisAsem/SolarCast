@@ -8,8 +8,8 @@
    one step, while panels are added all the time, and some plants are
    probably switched off when power prices are negative.
 
-Run the backtest of all models, print the results and save the monthly scores
-for the dashboard (several minutes, most of it for the LSTM):
+Run the backtest of all models, print the results and save them for the
+dashboard (several minutes, most of it for the LSTM):
 
     python -m solarcast.models.blend
 """
@@ -37,6 +37,7 @@ from solarcast.models import lgbm, lstm
 
 MODELS = ["lgbm_mw", "lstm_mw", "solarcast_mw"]
 MONTHLY_PATH = REPO_ROOT / "published" / "backtest.csv"
+HOURLY_PATH = REPO_ROOT / "published" / "backtest_hourly.csv"
 
 # Chosen on Dec 2024 - Nov 2025, the 12 months before the test months.
 # Values nearby give almost the same error.
@@ -94,6 +95,17 @@ def backtest(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return build_baseline_frame(con).reindex(in_mw.index).join(in_mw)
 
 
+def publish(frame: pd.DataFrame, capacity: pd.DataFrame) -> None:
+    """Save the daylight hours and the monthly scores for the dashboard."""
+    daylight = frame[daylight_mask(frame.index, load_settings().locations)].dropna()
+    by_month = score_by_month(
+        daylight, capacity_for_hours(capacity, daylight.index), [*BASELINES, *MODELS]
+    )
+    by_month[["mae_mw", "nmae"]].round(5).to_csv(MONTHLY_PATH, lineterminator="\n")
+    hourly = daylight[["actual_mw", *BASELINES, "solarcast_mw"]].round().astype(int)
+    hourly.to_csv(HOURLY_PATH, lineterminator="\n", date_format="%Y-%m-%d %H:%MZ")
+
+
 def main() -> None:
     """Print the scores next to the baselines and save the results."""
     if not storage.DB_PATH.exists():
@@ -108,11 +120,7 @@ def main() -> None:
     print_scores(frame, capacity, [*BASELINES, *MODELS])
 
     frame.to_parquet(storage.BACKTEST_PATH)  # read by the charts and the error analysis
-    daylight = frame[daylight_mask(frame.index, load_settings().locations)]
-    by_month = score_by_month(
-        daylight, capacity_for_hours(capacity, daylight.index), [*BASELINES, *MODELS]
-    )
-    by_month[["mae_mw", "nmae"]].round(5).to_csv(MONTHLY_PATH, lineterminator="\n")
+    publish(frame, capacity)
 
 
 if __name__ == "__main__":

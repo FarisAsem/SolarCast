@@ -22,7 +22,7 @@ dependencies = [
     "tensorflow",
     "plotly",
     "matplotlib",
-    "streamlit",
+    "streamlit>=1.48",
     "pyyaml",
 ]
 

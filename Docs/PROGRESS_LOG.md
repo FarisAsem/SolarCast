@@ -80,6 +80,7 @@ _Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
   - **Is the gain real?** On the validation year, resampling whole weeks gives a 95% range of 0.03 to 0.16 points for the level correction (average 0.09)
   - **Cost:** April 2026 got worse (1.8% to 2.1%), because March had been far too high
   - The daily job uses the same code as the backtest (`blend.forecast_months`). Replayed for 15 July and 1 November 2026: at most 61 MW apart in any hour
+- [x] **Dashboard rebuilt:** the main result at the top, a day picker for the whole test year (typical day, biggest miss, most and least solar power, all chosen by a rule), a comparison with the same time last year, and a short explanation. The backtest now also writes `published/backtest_hourly.csv` (daylight hours, 210 KB) for it
 - [x] **Docker image** for the dashboard and the daily job. GitHub builds and starts it on every push
 
 ## Decisions log
