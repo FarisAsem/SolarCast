@@ -5,6 +5,8 @@
 
 Forecasts how much solar power Germany will generate tomorrow, hour by hour, from weather forecasts. A new forecast is made and scored automatically every morning.
 
+**[Open the live dashboard](https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/)**
+
 **Result:** over a 12-month backtest, the average error is **63% lower than persistence** (repeating the last full day). It does not beat the official forecast, which is published about 10 hours later.
 
 ![Actual solar generation, this project's forecast and the official forecast in a typical week](Docs/images/typical_week.png)
@@ -97,7 +99,7 @@ SMARD labels an hour by its start, while Open-Meteo reports radiation as the ave
 Every morning GitHub Actions loads the new data, trains both models again, forecasts the next day and scores the past forecasts. Three later runs step in if the first one fails or never starts.
 
 - **Forecasts are never changed afterwards.** New rows are added to [`published/forecasts.csv`](published/forecasts.csv) with the time they were made. A forecast made after 08:00 UTC is marked as late, and a missed day stays missing.
-- **The dashboard** shows the newest forecast, the forecasts of the last 30 days next to the real values, and the backtest.
+- **[The dashboard](https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/)** shows the newest forecast, the forecasts of the last 30 days next to the real values, and the backtest.
 
 <img src="Docs/images/dashboard.png" alt="Dashboard with the forecast for the next day" width="560">
 
@@ -157,7 +159,6 @@ docker run -p 8501:8501 solarcast     # then open http://localhost:8501
 ## What's next
 
 - Newer weather forecasts as input
-- Put the dashboard online
 
 ## Data sources
 

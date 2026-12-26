@@ -3,7 +3,7 @@
 _Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
 
 ## Current status
-- **Phase:** 6 – polish. Phases 1 to 5 are done, except putting the dashboard online
+- **Phase:** 6 – polish. Phases 1 to 5 are done
 - **Overall:** SolarCast (LightGBM and an LSTM averaged, then level-corrected) has a 63% lower error than persistence (nMAE 1.7% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
@@ -11,7 +11,7 @@ _Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
 - Python version: 3.12.10 (installed via winget; 3.10.1 was already present and is left alone)
 - Env manager: venv + pip (`.venv/`, `pip install -e ".[dev]"`) — not `uv`, to avoid adding a new tool this session
 - GitHub repo: https://github.com/FarisAsem/solarcast
-- Dashboard: _(link once deployed)_
+- Dashboard: https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/
 
 ## Completed
 - [x] Project plan written (`PROJECT_PLAN.md`)
@@ -58,7 +58,7 @@ _Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
 - [x] **README v1:** results, method, leakage design, limitations, how to run, credits. `scripts/readme_chart.py` draws its chart (the week with the median error)
 - [x] **Daily job** (`pipeline.py`): loads new data, trains on everything up to D-2, forecasts tomorrow and scores past days. Writes `published/forecasts.csv` (rows are only added), `results.csv` and `metrics.csv`. Replayed on 10 past days: MAE 2,215 MW against 2,246 MW in the backtest for the same hours
 - [x] **GitHub Actions:** tests on every push, and the daily forecast. The first automatic run worked on 25 December 2026 (forecast for 26 December, marked as late). It confirmed that Open-Meteo returns `_previous_day2` for tomorrow
-- [x] **Dashboard** (`app/streamlit_app.py`): next forecast, last 30 days against actuals and the official forecast, and the backtest by month. Not online yet
+- [x] **Dashboard** (`app/streamlit_app.py`): next forecast, last 30 days against actuals and the official forecast, and the backtest by month. Online since 26 December 2026
 - [x] **LSTM** (`models/lstm.py`) and **combined forecast** (`models/blend.py`). 9 network settings were compared, most of them with several random starts (23 runs), on Dec 2024 - Nov 2025 only. The chosen one was then run on the test year once:
 
 | Model | Validation nMAE (Dec 2024 - Nov 2025) | Test MAE (MW) | Test RMSE (MW) | Skill vs persistence |
@@ -152,6 +152,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **The planned runs of 26 December (07:07 and 07:47 UTC) had not started by 08:10,** without an error from GitHub. The schedule now starts at 05:23. Check that it works on 27 December.
 
 ## Next 3 tasks
-1. Put the dashboard on Streamlit Community Cloud and link it in the README
+1. Test ECMWF's 00 UTC run of the same morning as weather input (Single Runs API, archive from 14 March 2024)
 2. Check the first week of automatic forecasts
 3. Explain the whole project in interview style, module by module
