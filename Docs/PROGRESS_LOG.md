@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 26 December 2026 (LSTM, combined model, noon error, Docker)_
+_Last updated: 27 December 2026 (more planned starts, newer weather tested on the validation year)_
 
 ## Current status
 - **Phase:** 6 – polish. Phases 1 to 5 are done
@@ -148,11 +148,12 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **April 2026 is now the weakest month** (nMAE 2.1%, official 1.5%), followed by March (2.0%, official 1.1%).
 - **The test year is not completely untouched:** the ideas for snow, recent yield and the level correction came from looking at earlier errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
-- **Next possible gain is newer weather input,** not another model. Ideas: ECMWF's 00 UTC run from Open-Meteo's Single Runs API, more locations. V2.
-- **SMARD's solar data can be a day late:** on 26 December at 08:10 UTC the last value was from 24 December, while wind, gas and the other series were up to date. One case only, so it may be a holiday problem. The job warns and forecasts without the missing day. If it were always missing, the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction). Check `actuals_until` in `published/forecasts.csv` for a week; if it is always late, move the look-back from D-2 to D-3 in the backtest too.
-- **The planned runs of 26 December (07:07 and 07:47 UTC) had not started by 08:10,** without an error from GitHub. The schedule now starts at 05:23. Check that it works on 27 December.
+- **Another idea for the weather input:** more locations. V2.
+- **SMARD's solar data was a day late on both mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, while wind and gas were up to date. Both days are in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` for a week. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
+- **GitHub starts the planned runs very late or not at all:** the 11:07 run of 26 December started at 16:50, and none of the three planned for the morning of 27 December had started by 08:11. So the forecasts for 27 and 28 December are marked late. Since 27 December there is a planned start every hour from 01:37 to 07:37 UTC. Check that a forecast is made before 08:00.
+- **Newer weather, tested on the validation year only:** ECMWF's 00 UTC run of the same morning *together with* the 48-hour weather lowers SolarCast's nMAE from 1.88% to 1.66% (95% range of the gain 0.13 to 0.32 points, better in 11 of 12 months; both trained from 16 March 2024). Alone it brings no clear gain. Still open: whether the run is always available before 08:00 UTC (on 27 December it was missing at 03:59 and there at 08:11), and the single run on the test year. Not in the live forecast.
 
 ## Next 3 tasks
-1. Test ECMWF's 00 UTC run of the same morning as weather input (Single Runs API, archive from 14 March 2024)
+1. Newer weather: check when the 00 UTC run arrives, run the test year once, then decide about building it in
 2. Check the first week of automatic forecasts
 3. Explain the whole project in interview style, module by module
