@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -39,6 +40,13 @@ def _run() -> AppTest:
     return app
 
 
+def _bars(app: AppTest) -> list[list[tuple[str, str]]]:
+    """Name and value of every bar, one list per group of bars."""
+    row = r'<span>([^<]+)</span><span class="value">([^<]+)</span>'
+    groups = [re.findall(row, block.value) for block in app.markdown]
+    return [group for group in groups if group]
+
+
 def test_page_without_any_data(published):
     assert "No forecast" in _run().info[0].value
 
@@ -49,9 +57,9 @@ def test_first_day_shows_the_forecast_in_german_time(published):
     (published / "results.csv").write_text("hour_utc,actual_mw\n")
     (published / "metrics.csv").write_text("day,forecast,mae_mw,nmae\n")
     app = _run()
-    assert "Sunday, 21 June 2026" in app.header[0].value
-    assert [metric.value for metric in app.metric] == ["40.0 GW", "40 GWh", "40%"]
-    assert "13:00" in app.metric[0].label  # 11:00 UTC in summer
+    assert app.header[0].value == "Sunday, 21 June"
+    assert [metric.value for metric in app.metric] == ["40 GWh", "40.0 GW", "40%"]
+    assert "13:00" in app.metric[1].label  # 11:00 UTC in summer
     assert "The last forecasts" not in [header.value for header in app.header]
 
 
@@ -67,10 +75,13 @@ def test_scored_days_show_the_average_error(published):
             for i, name in enumerate(names)
         ]
     ).to_csv(published / "metrics.csv", index=False)
-    values = {metric.label: metric.value for metric in _run().metric}
-    assert values["SolarCast"] == "6.00 GW"
-    assert values["Official forecast"] == "4.50 GW"
-    assert values["Same as the last full day"] == "1.50 GW"
+    app = _run()
+    assert _bars(app)[0] == [  # the best one first
+        ("Same as the last full day", "1.50 GW"),
+        ("Official forecast", "4.50 GW"),
+        ("SolarCast", "6.00 GW"),
+    ]
+    assert any("over 2 days. Too early to judge" in block.value for block in app.markdown)
 
 
 @pytest.fixture
@@ -114,4 +125,4 @@ def test_buttons_and_date_field_choose_the_day(backtest):
     app = app.date_input[0].set_value(dt.date(2025, 6, 20)).run()
     assert not app.exception
     assert app.subheader[0].value == "Friday, 20 June 2025"
-    assert app.metric[0].value == "1.00 GW"
+    assert ("SolarCast", "1.00 GW") in _bars(app)[-1]

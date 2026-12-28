@@ -1,4 +1,4 @@
 # Only what the dashboard needs. Streamlit Community Cloud reads this file.
 pandas
 plotly
-streamlit>=1.48
+streamlit>=1.52

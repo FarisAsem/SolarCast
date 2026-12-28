@@ -1,5 +1,15 @@
 [theme]
 base = "light"
-primaryColor = "#257de0"
-textColor = "#191919"
-baseFontSize = 18
+primaryColor = "#1f6fd1"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f8"
+textColor = "#14202e"
+linkColor = "#1f6fd1"
+borderColor = "#d9dfe7"
+baseRadius = "0.6rem"
+baseFontSize = 17
+headingFont = "'Bricolage Grotesque':https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..700&display=swap, sans-serif"
+headingFontSizes = ["2.1rem", "1.75rem", "1.2rem"]
+
+[client]
+toolbarMode = "minimal"

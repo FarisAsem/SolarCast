@@ -20,20 +20,24 @@ import streamlit as st
 PUBLISHED = Path(os.environ.get("PUBLISHED_DIR", Path(__file__).parents[1] / "published"))
 REPO_URL = "https://github.com/FarisAsem/SolarCast"
 BERLIN = "Europe/Berlin"
-DAYS_SHOWN = 30
+DAYS_SCORED = 30  # live results: average over this many days ...
+DAYS_DRAWN = 5  # ... and a chart of the newest ones
+DAYS_ENOUGH = 14  # with fewer days, the page says that they show little
 SEASON_DAYS = 10  # "this time of year" = up to 10 days before or after
 
-# Every line and bar keeps its name and color in all charts.
+# Every line and bar keeps its name and color in all charts. Orange and blue
+# are easy to tell apart for color-blind people too.
 STYLE = {
-    "actual": ("Actual", "#191919"),
-    "solarcast": ("SolarCast", "#257de0"),
-    "official": ("Official forecast", "#f47230"),
-    "seasonal_naive": ("Average of the last 7 days", "#9a9a9a"),
-    "persistence": ("Same as the last full day", "#9a9a9a"),
-    "last_year": ("Average day at this time last year", "#9a9a9a"),
+    "actual": ("What really happened", "#14202e"),
+    "solarcast": ("SolarCast", "#e8710a"),
+    "official": ("Official forecast", "#2a6fd6"),
+    "seasonal_naive": ("Average of the last 7 days", "#a3adba"),
+    "persistence": ("Same as the last full day", "#a3adba"),
 }
-GRID, INK, MUTED = "#e7e7e7", "#191919", "#4d4d4d"
-FONT_SIZE = 15
+MAIN_FORECASTS = ["solarcast", "official", "persistence"]
+GRID, MUTED = "#e3e8ee", "#536274"
+SUN, SKY_GRID, SKY_TEXT = "#f2a01e", "rgba(255,255,255,0.12)", "#b4c3d6"  # on the dark panel
+FONT_SIZE = 14
 
 
 def read(name: str, dates: list[str]) -> pd.DataFrame:
@@ -53,31 +57,41 @@ def long_date(day: pd.Timestamp | dt.date) -> str:
     return f"{day:%A}, {day.day} {day:%B %Y}"
 
 
+def without_night(lines: pd.DataFrame) -> pd.DataFrame:
+    """Leave out the dark hours, but keep one hour of zero on each side."""
+    generating = lines.max(axis=1).gt(0)
+    before = generating.shift(-1, fill_value=False)
+    after = generating.shift(1, fill_value=False)
+    return lines[generating | before | after]
+
+
 # --- charts ------------------------------------------------------------------
 
 
-def show_chart(figure: go.Figure, height: int) -> None:
+def show_chart(figure: go.Figure, height: int, grid: str = GRID, text: str = MUTED) -> None:
     """Shared look. Zooming is off, so that scrolling works on a phone."""
+    font = {"family": "Source Sans, sans-serif", "size": FONT_SIZE, "color": text}
     figure.update_layout(
         height=height,
-        hoverlabel={"font": {"size": FONT_SIZE}},
-        margin={"l": 0, "r": 0, "t": 10, "b": 0},
+        hovermode="x unified",
+        hoverlabel={"font": font | {"color": "#14202e"}, "bgcolor": "#ffffff"},
+        margin={"l": 0, "r": 8, "t": 10, "b": 0},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         dragmode=False,
-        legend={
-            "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.03,
-            "x": 0,
-            "font": {"size": FONT_SIZE},
-        },
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.03, "x": 0, "font": font},
     )
-    figure.update_xaxes(tickfont={"size": FONT_SIZE})
-    figure.update_yaxes(tickfont={"size": FONT_SIZE})
-    st.plotly_chart(figure, width="stretch", config={"displayModeBar": False})
+    # Invisible ticks keep some space between the labels and the lines.
+    ticks = {"ticks": "outside", "ticklen": 8, "tickcolor": "rgba(0,0,0,0)", "tickfont": font}
+    figure.update_xaxes(showgrid=False, automargin=True, **ticks)
+    figure.update_yaxes(
+        rangemode="tozero", gridcolor=grid, zeroline=False, automargin=True, **ticks
+    )
+    st.plotly_chart(figure, width="stretch", theme=None, config={"displayModeBar": False})
 
 
-def show_lines(lines: dict[str, pd.Series], unit: str, time_format: str = "%H:%M") -> None:
-    """Line chart with one line per entry of STYLE used as a key in `lines`."""
+def show_lines(lines: pd.DataFrame, unit: str, time_format: str = "%H:%M") -> None:
+    """Line chart with one line per column. The columns are keys of STYLE."""
     figure = go.Figure()
     for key, series in lines.items():
         name, color = STYLE[key]
@@ -86,53 +100,27 @@ def show_lines(lines: dict[str, pd.Series], unit: str, time_format: str = "%H:%M
             y=series,
             name=name,
             mode="lines",
-            line={"color": color, "width": 3},
+            line={"color": color, "width": 2.5},
             hovertemplate=f"%{{y:.1f}} {unit}",
         )
-    figure.update_layout(
-        hovermode="x unified",
-        showlegend=len(lines) > 1,
-        yaxis={"rangemode": "tozero", "gridcolor": GRID, "ticksuffix": f" {unit}", "color": MUTED},
-        xaxis={"showgrid": False, "color": MUTED, "tickformat": time_format},
+    figure.update_yaxes(ticksuffix=f" {unit}", nticks=6)
+    figure.update_xaxes(tickformat=time_format, nticks=7)
+    if time_format == "%d %b":  # several days: one label per day
+        figure.update_xaxes(dtick=24 * 60 * 60 * 1000)
+    show_chart(figure, height=340)
+
+
+def show_errors(errors: pd.Series, keys: list[str]) -> None:
+    """One bar per forecast with its average error in GW, the best one first."""
+    errors = errors[keys].sort_values() / 1000
+    rows = "".join(
+        f'<div><div class="row"><span>{STYLE[key][0]}</span>'
+        f'<span class="value">{error:.2f} GW</span></div>'
+        f'<div class="bar" style="width:{error / errors.max():.1%};'
+        f'background:{STYLE[key][1]}"></div></div>'
+        for key, error in errors.items()
     )
-    show_chart(figure, height=360)
-
-
-def show_bars(values: dict[str, float]) -> None:
-    """One labeled bar per forecast, the best one at the top."""
-    keys = sorted(values, key=values.get, reverse=True)  # plotly draws from the bottom up
-    figure = go.Figure(
-        go.Bar(
-            x=[values[key] for key in keys],
-            y=[STYLE[key][0] + "  " for key in keys],
-            orientation="h",
-            marker={"color": [STYLE[key][1] for key in keys], "cornerradius": 4},
-            text=[f" {values[key] / 1000:.2f} GW" for key in keys],
-            textposition="outside",
-            textfont={"color": INK, "size": FONT_SIZE},
-            cliponaxis=False,
-            hoverinfo="skip",
-        )
-    )
-    figure.update_layout(
-        bargap=0.4,
-        xaxis={"visible": False, "range": [0, max(values.values()) * 1.6]},
-        yaxis={"color": INK},
-    )
-    show_chart(figure, height=220)
-
-
-def show_numbers(numbers: dict[str, str]) -> None:
-    """Key figures side by side. On a phone they wrap instead of filling the screen."""
-    with st.container(horizontal=True):
-        for label, value in numbers.items():
-            st.metric(label, value, border=True, width="content")
-
-
-def show_errors(errors: pd.Series) -> None:
-    """Average error of the main forecasts."""
-    keys = ["solarcast", "official", "persistence"]
-    show_numbers({STYLE[key][0]: f"{errors[key] / 1000:.2f} GW" for key in keys})
+    st.markdown(f'<div class="errors">{rows}</div>', unsafe_allow_html=True)
 
 
 # --- sections of the page ----------------------------------------------------
@@ -160,67 +148,107 @@ def describe_change(change: float) -> str:
     )
 
 
+def draw_forecast(power: pd.Series, last_year: pd.Series) -> None:
+    """Tomorrow's curve on the dark panel, with its highest hour marked."""
+    figure = go.Figure()
+    figure.add_scatter(
+        x=power.index,
+        y=power,
+        name="Forecast",
+        mode="lines",
+        line={"color": SUN, "width": 3.5},
+        fill="tozeroy",
+        fillgradient={
+            "type": "vertical",
+            "colorscale": [[0, "rgba(242,160,30,0.02)"], [1, "rgba(242,160,30,0.45)"]],
+        },
+        hovertemplate="%{y:.1f} GW",
+    )
+    if last_year.sum() > 0:
+        figure.add_scatter(
+            x=power.index,
+            y=last_year,
+            name="Average day at this time last year",
+            mode="lines",
+            line={"color": "#8fa3bd", "width": 2},
+            hovertemplate="%{y:.1f} GW",
+        )
+    figure.add_scatter(
+        x=[power.idxmax()],
+        y=[power.max()],
+        mode="markers",
+        marker={"color": SUN, "size": 13, "line": {"color": "#12243a", "width": 2}},
+        showlegend=False,
+        hoverinfo="skip",
+    )
+    figure.update_yaxes(ticksuffix=" GW", nticks=6)
+    figure.update_xaxes(tickformat="%H:%M", nticks=7)
+    show_chart(figure, height=360, grid=SKY_GRID, text=SKY_TEXT)
+
+
 def show_next_forecast(forecasts: pd.DataFrame, backtest: pd.DataFrame) -> None:
-    """The newest forecast as key figures and a chart."""
+    """The newest forecast: one big number, two smaller ones and the curve."""
     newest = in_german_time(forecasts[forecasts["made_at"] == forecasts["made_at"].max()])
     power = newest["solarcast_mw"] / 1000
     made_at = newest["made_at"].iloc[0].tz_convert(BERLIN)
     day = power.index[12].date()
-    last_year = same_time_last_year(backtest, day)
+    by_hour = same_time_last_year(backtest, day).reindex(power.index.hour, fill_value=0.0)
+    last_year = pd.Series(by_hour.to_numpy(), power.index)
 
-    st.header(f"Forecast for {long_date(day)}")
-    lines = {}
-    if last_year.sum() > 0:
-        change = power.sum() / last_year.sum() - 1
-        st.markdown(describe_change(change))
-        lines["last_year"] = pd.Series(last_year[power.index.hour].to_numpy(), power.index)
-    lines["solarcast"] = power  # last, so that it is drawn on top
-    capacity = newest["capacity_mw"].iloc[0] / 1000
-    show_numbers(
-        {
-            f"Highest hour ({power.idxmax():%H:%M})": f"{power.max():.1f} GW",
-            "Whole day": f"{power.sum():.0f} GWh",
-            "Share of capacity": f"{power.max() / capacity:.0%}",
-        }
-    )
-
-    # Leave out the night, but keep one hour of zero on each side.
-    generating = pd.concat(lines, axis=1).max(axis=1).gt(0)
-    day_hours = generating | generating.shift(1, fill_value=False)
-    day_hours |= generating.shift(-1, fill_value=False)
-    show_lines({key: line[day_hours] for key, line in lines.items()}, "GW")
-    late = " This is later than planned." if newest["late"].any() else ""
-    st.caption(
-        "Times are German time. 1 GW is about the output of one large power plant. "
-        f"Forecast made on {made_at.day} {made_at:%B} at {made_at:%H:%M}.{late}"
-    )
+    with st.container(key="hero"):
+        numbers, chart = st.columns([1, 1.7], gap="medium", vertical_alignment="center")
+        with numbers:
+            st.header(f"{day:%A}, {day.day} {day:%B}", anchor=False)
+            with st.container(key="energy"):
+                st.metric("Expected solar energy", f"{power.sum():.0f} GWh")
+            if last_year.sum() > 0:
+                st.markdown(describe_change(power.sum() / last_year.sum() - 1))
+            with st.container(horizontal=True, gap="medium"):
+                share = power.max() / (newest["capacity_mw"].iloc[0] / 1000)
+                st.metric(
+                    f"Peak at {power.idxmax():%H:%M}", f"{power.max():.1f} GW", width="content"
+                )
+                st.metric("Share of capacity", f"{share:.0%}", width="content")
+        with chart:
+            lines = without_night(pd.DataFrame({"power": power, "last_year": last_year}))
+            draw_forecast(lines["power"], lines["last_year"])
+        late = " This is later than planned." if newest["late"].any() else ""
+        st.caption(
+            f"Forecast made on {made_at.day} {made_at:%B} at {made_at:%H:%M}.{late} Times are "
+            "German time. 1 GW is about the output of one large power plant."
+        )
 
 
 def show_live_results(results: pd.DataFrame, metrics: pd.DataFrame) -> None:
     """Forecasts of the last days against what really happened."""
-    first_day = metrics["day"].max() - pd.Timedelta(days=DAYS_SHOWN - 1)
-    recent = metrics[metrics["day"] >= first_day]
-    average = recent.groupby("forecast")["mae_mw"].mean()
+    newest = metrics["day"].max()
+    recent = metrics[metrics["day"] > newest - pd.Timedelta(days=DAYS_SCORED)]
     n_days = recent["day"].nunique()
 
-    st.header("The last forecasts")
-    st.write(f"Average error over {n_days} day{'s' if n_days > 1 else ''}. Lower is better.")
-    show_errors(average)
-    hourly = results[results["hour_utc"].dt.tz_localize(None) >= first_day]
-    hourly = in_german_time(hourly) / 1000
-    lines = {key: hourly[f"{key}_mw"] for key in ["actual", "solarcast", "official"]}
-    show_lines(lines, "GW", time_format="%d %b")
+    st.header("The last forecasts", anchor=False)
+    period = f"over {n_days} days" if n_days > 1 else f"on {newest.day} {newest:%B}"
+    few = " Too early to judge." if n_days < DAYS_ENOUGH else ""
+    st.markdown(f"Average error of the live forecasts {period}.{few}")
+    show_errors(recent.groupby("forecast")["mae_mw"].mean(), MAIN_FORECASTS)
+
+    days = results["hour_utc"].dt.tz_localize(None).dt.normalize()
+    drawn = results[(days > newest - pd.Timedelta(days=DAYS_DRAWN)) & (days <= newest)]
+    lines = in_german_time(drawn)[["actual_mw", "solarcast_mw", "official_mw"]] / 1000
+    lines.columns = lines.columns.str.removesuffix("_mw")
+    one_day = days[drawn.index].nunique() == 1
+    show_lines(without_night(lines) if one_day else lines, "GW", "%H:%M" if one_day else "%d %b")
 
 
 def show_score(errors: pd.DataFrame, is_live: bool) -> None:
     """The main result of the backtest. `errors` holds one row per daylight hour."""
     average = errors.mean()
-    st.header("How good is it?")
+    st.header("How good is it?", anchor=False)
     st.markdown(
-        f"SolarCast's average error is **{1 - average['solarcast'] / average['persistence']:.0%} "
-        "smaller** than simply repeating the last full day."
+        f"Over a whole year, SolarCast's average error is "
+        f"**{1 - average['solarcast'] / average['persistence']:.0%} smaller** than simply "
+        "repeating the last full day."
     )
-    show_bars(average.to_dict())
+    show_errors(average, [*MAIN_FORECASTS, "seasonal_naive"])
     st.markdown(
         "The grid operators' official forecast is still better. It comes out about 10 hours "
         "later, so it can use newer weather data."
@@ -247,35 +275,45 @@ def interesting_days(backtest: pd.DataFrame, errors: pd.DataFrame) -> dict[str, 
 
 def show_day_explorer(backtest: pd.DataFrame, errors: pd.DataFrame) -> None:
     """Pick any day of the backtest and compare the forecasts with reality."""
-    st.header("Pick a day")
-    st.write("Compare the forecasts with what really happened.")
+    st.header("Pick a day", anchor=False)
     days = interesting_days(backtest, errors)
     if "day" not in st.session_state:
         st.session_state["day"] = days["Typical day"]
 
-    with st.container(horizontal=True):
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        first, last = backtest.index[0].date(), backtest.index[-1].date()
+        st.date_input(
+            "Day",
+            min_value=first,
+            max_value=last,
+            key="day",
+            format="DD/MM/YYYY",
+            label_visibility="collapsed",
+            width=180,
+        )
         for label, day in days.items():
-            # A callback runs before the date field is drawn, so it can set its value.
+            # A callback runs before the page is drawn again, so it can set the date field.
             st.button(label, on_click=lambda chosen=day: st.session_state.update(day=chosen))
-    first, last = backtest.index[0].date(), backtest.index[-1].date()
-    st.date_input("Day", min_value=first, max_value=last, key="day", format="DD/MM/YYYY")
     day = st.session_state["day"]
 
     hourly = backtest[backtest.index.date == day] / 1000
     if hourly.empty:
         st.info("There is no data for this day.")
         return
-    error = errors[errors.index.date == day].mean()
-    difference = (hourly["solarcast_mw"].sum() / hourly["actual_mw"].sum() - 1) * 100
-    direction = "too high" if difference > 0 else "too low"
-    st.subheader(long_date(day))
-    st.markdown(
-        f"Germany generated **{hourly['actual_mw'].sum():.0f} GWh** of solar energy. "
-        f"SolarCast's total for the day was {abs(difference):.0f}% {direction}."
-    )
-    show_lines({key: hourly[f"{key}_mw"] for key in ["actual", "solarcast", "official"]}, "GW")
-    st.write("Average error on this day. Lower is better.")
-    show_errors(error)
+    text, chart = st.columns([1, 1.8], gap="medium")
+    with text:
+        difference = (hourly["solarcast_mw"].sum() / hourly["actual_mw"].sum() - 1) * 100
+        direction = "too high" if difference > 0 else "too low"
+        st.subheader(long_date(day), anchor=False)
+        st.markdown(
+            f"Germany generated **{hourly['actual_mw'].sum():.0f} GWh** of solar energy. "
+            f"SolarCast's total for the day was {abs(difference):.0f}% {direction}."
+        )
+        st.caption("Average error on this day")
+        show_errors(errors[errors.index.date == day].mean(), MAIN_FORECASTS)
+    with chart:
+        lines = hourly[["actual_mw", "solarcast_mw", "official_mw"]]
+        show_lines(lines.rename(columns=lambda name: name.removesuffix("_mw")), "GW")
 
 
 def show_months(by_month: pd.DataFrame) -> None:
@@ -283,33 +321,40 @@ def show_months(by_month: pd.DataFrame) -> None:
     table = by_month.pivot(index="month", columns="forecast", values="nmae") * 100
     keys = ["solarcast", "official", "seasonal_naive", "persistence"]
     with st.expander("Results for every month"):
-        st.write("Average error as a share of all installed solar capacity. Lower is better.")
-        chart = {key: table[key] for key in ["solarcast", "official", "persistence"]}
-        show_lines(chart, "%", time_format="%b %Y")
+        st.markdown("Average error as a share of all installed solar capacity.")
+        show_lines(table[["solarcast", "official", "persistence"]], "%", time_format="%b %Y")
         table = table[keys].rename(columns={key: STYLE[key][0] for key in keys})
         table.index = table.index.strftime("%B %Y").rename("Month")
-        st.dataframe(table.style.format("{:.1f} %"), width="stretch")
+        st.dataframe(table.style.format("{:.1f} %"), width="stretch", height="content")
 
 
 def show_method() -> None:
-    st.header("How it works")
-    st.markdown(
-        "1. **Weather:** collect forecasts of sun, clouds, temperature and snow for 10 places.\n"
-        "2. **Two models:** decision trees (LightGBM) and a neural network (LSTM) each predict "
-        "the solar power. Take the average.\n"
-        "3. **Correction:** if the last three weeks were forecast too high or too low, adjust.\n"
-        "4. **Fair test:** use only data from before 08:00 UTC on the previous day.\n\n"
-        f"[Code and full explanation]({REPO_URL}) · "
-        f"[Where the errors come from]({REPO_URL}/blob/main/notebooks/02_error_analysis.ipynb)"
-    )
+    st.header("How it works", anchor=False)
+    steps = {
+        "1. Get the weather": "Forecasts of sun, clouds, temperature and snow for 10 places "
+        "in Germany.",
+        "2. Ask two models": "Decision trees (LightGBM) and a neural network (LSTM) each predict "
+        "the solar power. The forecast is their average.",
+        "3. Correct the level": "If the last three weeks were forecast too high or too low, the "
+        "next forecast is adjusted.",
+        "4. Test it fairly": "Only data from before 08:00 UTC on the previous day is used, in the "
+        "tests as well as every morning.",
+    }
+    for column, (title, text) in zip(st.columns(4, gap="medium"), steps.items(), strict=True):
+        with column:
+            st.subheader(title, anchor=False)
+            st.markdown(text)
 
 
 def main() -> None:
-    st.set_page_config(page_title="SolarCast DE", page_icon="☀️")
-    st.title("SolarCast DE")
-    st.write(
-        "How much solar power will Germany generate tomorrow? Two machine-learning models "
-        "answer that every day from weather forecasts."
+    st.set_page_config(page_title="SolarCast DE", page_icon="☀️", layout="wide")
+    st.html(Path(__file__).with_name("style.css"))
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.title("SolarCast DE", anchor=False, width="stretch")
+        st.link_button("Code on GitHub", REPO_URL)
+    st.markdown(
+        "How much solar power will Germany generate tomorrow? Two machine-learning models answer "
+        "that every day from weather forecasts."
     )
 
     forecasts = read("forecasts.csv", ["hour_utc", "made_at"])
@@ -318,17 +363,21 @@ def main() -> None:
     backtest = read("backtest_hourly.csv", ["hour_utc"])
     if not backtest.empty:
         backtest = in_german_time(backtest)
+        errors = backtest.sub(backtest["actual_mw"], axis=0).abs().drop(columns="actual_mw")
+        errors.columns = errors.columns.str.removesuffix("_mw")
 
     if forecasts.empty:
         st.info("No forecast has been made yet.")
     else:
         show_next_forecast(forecasts, backtest)
-    if not metrics.empty:
-        show_live_results(read("results.csv", ["hour_utc"]), metrics)
+
+    left, right = st.columns(2, gap="large") if not metrics.empty else (st.container(), None)
     if not backtest.empty:
-        errors = backtest.sub(backtest["actual_mw"], axis=0).abs().drop(columns="actual_mw")
-        errors.columns = errors.columns.str.removesuffix("_mw")
-        show_score(errors, is_live=not metrics.empty)
+        with left:
+            show_score(errors, is_live=not metrics.empty)
+    if not metrics.empty:
+        with right:
+            show_live_results(read("results.csv", ["hour_utc"]), metrics)
     if not by_month.empty:
         show_months(by_month)
     if not backtest.empty:
@@ -339,7 +388,8 @@ def main() -> None:
     st.caption(
         "Data: Bundesnetzagentur | [SMARD.de](https://www.smard.de) and "
         "[Open-Meteo.com](https://open-meteo.com), both "
-        "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted and combined."
+        "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted and combined. "
+        f"[Where the errors come from]({REPO_URL}/blob/main/notebooks/02_error_analysis.ipynb)"
     )
 
 

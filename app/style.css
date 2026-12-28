@@ -1,0 +1,61 @@
+/* What Streamlit's theme settings can't do. st.container(key="x") gets the class .st-key-x. */
+
+[data-testid="stMainBlockContainer"] {
+  max-width: 1160px;
+  padding-top: 2rem;
+}
+/* Clear space between the sections. */
+[data-testid="stMainBlockContainer"] h2 {
+  padding-top: 2rem;
+}
+
+/* The forecast for tomorrow: a dark sky, so that the orange curve glows. */
+.st-key-hero {
+  background: linear-gradient(180deg, #0c1a2c 0%, #16304c 100%);
+  border-radius: 1.25rem;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+  margin-top: 0.5rem;
+}
+.st-key-hero h2 {
+  font-size: 1.6rem;
+  padding-top: 0;
+}
+.st-key-hero h2,
+.st-key-hero p,
+.st-key-hero [data-testid="stMetricValue"] {
+  color: #ffffff;
+}
+.st-key-hero [data-testid="stMetricLabel"] p,
+.st-key-hero [data-testid="stCaptionContainer"] p {
+  color: #b4c3d6;
+}
+.st-key-hero [data-testid="stCaptionContainer"] {
+  opacity: 1;
+}
+/* The one big number of the page. */
+.st-key-energy [data-testid="stMetricValue"] {
+  font-size: clamp(3.4rem, 8vw, 5rem);
+  font-weight: 600;
+  line-height: 1.05;
+}
+
+/* Bars for the average errors: name and value above, bar below. */
+.errors {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0.25rem 0 1.25rem;
+}
+.errors .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.3rem;
+}
+.errors .value {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.errors .bar {
+  height: 0.7rem;
+  border-radius: 0 4px 4px 0;
+}

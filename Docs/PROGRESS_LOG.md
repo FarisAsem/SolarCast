@@ -42,6 +42,7 @@ _Last updated: 28 December 2026 (newer weather tested on the test year, first fo
 - [x] **EDA done on all data**, notebook saved with plots. Moving radiation one hour earlier raises the correlation with generation from 0.899 to 0.973 (13,463 daylight hours)
 - [x] `models/lgbm.py`: train, predict, and `python -m solarcast.models.lgbm` for the results table. Save/load comes with the daily pipeline (Phase 5)
 - [x] **First LightGBM result** (untuned, walk-forward, 4,632 daylight hours, Dec 2025 - Nov 2026):
+- [x] Dashboard redesigned: the next forecast in one dark panel with one big number and its curve, average errors as bars, sections side by side on a computer and below each other on a phone. Colors checked for color blindness. The look that Streamlit's settings can't do is in app/style.css
 
 | Forecast | MAE (MW) | RMSE (MW) | nMAE | Skill vs persistence |
 |---|---|---|---|---|
