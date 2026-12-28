@@ -101,7 +101,7 @@ Every morning GitHub Actions loads the new data, trains both models again, forec
 - **Forecasts are never changed afterwards.** New rows are added to [`published/forecasts.csv`](published/forecasts.csv) with the time they were made. A forecast made after 08:00 UTC is marked as late, and a missed day stays missing.
 - **[The dashboard](https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/)** shows the newest forecast, how good the forecasts are, and any day of the backtest next to what really happened. Live forecasts are added once their real values are published.
 
-<img src="Docs/images/dashboard.png" alt="Dashboard with the forecast for the next day and the average error of each method" width="560">
+<img src="Docs/images/dashboard.png" alt="Dashboard with the solar power forecast for the next day" width="560">
 
 ## Limitations
 
