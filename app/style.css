@@ -2,7 +2,7 @@
 
 [data-testid="stMainBlockContainer"] {
   max-width: 1160px;
-  padding-top: 2rem;
+  padding-top: 5rem; /* Streamlit's own bar covers the first 3.75rem */
 }
 /* Clear space between the sections. */
 [data-testid="stMainBlockContainer"] h2 {
