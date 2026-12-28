@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 27 December 2026 (more planned starts, newer weather tested on the validation year)_
+_Last updated: 28 December 2026 (newer weather tested on the test year, first forecast on time)_
 
 ## Current status
 - **Phase:** 6 – polish. Phases 1 to 5 are done
@@ -149,11 +149,11 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **The test year is not completely untouched:** the ideas for snow, recent yield and the level correction came from looking at earlier errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Another idea for the weather input:** more locations. V2.
-- **SMARD's solar data was a day late on both mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, while wind and gas were up to date. Both days are in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` for a week. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
-- **GitHub starts the planned runs very late or not at all:** the 11:07 run of 26 December started at 16:50, and none of the three planned for the morning of 27 December had started by 08:11. So the forecasts for 27 and 28 December are marked late. Since 27 December there is a planned start every hour from 01:37 to 07:37 UTC. Check that a forecast is made before 08:00.
-- **Newer weather, tested on the validation year only:** ECMWF's 00 UTC run of the same morning *together with* the 48-hour weather lowers SolarCast's nMAE from 1.88% to 1.66% (95% range of the gain 0.13 to 0.32 points, better in 11 of 12 months; both trained from 16 March 2024). Alone it brings no clear gain. Still open: whether the run is always available before 08:00 UTC (on 27 December it was missing at 03:59 and there at 08:11), and the single run on the test year. Not in the live forecast.
+- **SMARD's solar data was a day late on all three mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, on 28 December at 05:30 on 26 December, while wind was more up to date. All in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` until the first normal week of January. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
+- **GitHub starts the planned runs very late or not at all:** the only ones so far began on 26 December at 16:50 and on 27 December at 17:21 UTC, although there were several each morning. On 28 December none of the hourly starts from 01:37 to 05:37 had begun by 05:58, so that forecast (the first one on time) was started by hand. A more reliable start is needed.
+- **Newer weather works, but is not in the live forecast yet:** ECMWF's 00 UTC run of the same morning *together with* the 48-hour weather. Validation year: nMAE 1.88% to 1.66%, better in 11 of 12 months. Test year, run once: 1.72% to 1.53% (95% range of the gain 0.11 to 0.27 points, 11 of 12 months); MAE 1,572 MW and skill 0.67 against 1,750 MW and 0.63 for the live version. Both sides were trained from 16 March 2024, where the archive starts. Alone it brings no clear gain. On 28 December the run arrived between 05:47 and 05:57 UTC. Needed for the live forecast: a start after about 06:00, the 48-hour weather as fallback, and the past runs in the repo (1.5 MB), because downloading them takes hours.
 
 ## Next 3 tasks
-1. Newer weather: check when the 00 UTC run arrives, run the test year once, then decide about building it in
+1. Build the newer weather into the daily forecast, and find a reliable way to start the job
 2. Check the first week of automatic forecasts
 3. Explain the whole project in interview style, module by module
