@@ -130,3 +130,10 @@
   height: 0.6rem;
   border-radius: 0 4px 4px 0;
 }
+
+/* The line that follows the mouse in charts: plotly draws a thick white one behind it. */
+.js-plotly-plot .spikeline {
+  stroke: #8496ab !important;
+  stroke-width: 1px !important;
+  stroke-dasharray: none !important;
+}
