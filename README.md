@@ -99,7 +99,7 @@ SMARD labels an hour by its start, while Open-Meteo reports radiation as the ave
 Every morning GitHub Actions loads the new data, trains both models again, forecasts the next day and scores the past forecasts. Three later runs step in if the first one fails or never starts.
 
 - **Forecasts are never changed afterwards.** New rows are added to [`published/forecasts.csv`](published/forecasts.csv) with the time they were made. A forecast made after 08:00 UTC is marked as late, and a missed day stays missing.
-- **[The dashboard](https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/)** shows the newest forecast, how good the forecasts are, and any day of the backtest next to what really happened. Live forecasts are added once their real values are published.
+- **[The dashboard](https://solarcast-wwgk3h5ifcyqubjzilwdwm.streamlit.app/)** shows the newest forecast with its likely range and the weather behind it, how good the forecasts are, and any day, week or month of the backtest next to what really happened. Live forecasts are added once their real values are published.
 
 <img src="Docs/images/dashboard.png" alt="Dashboard with the solar power forecast for the next day and how good the forecasts are" width="720">
 
@@ -151,7 +151,7 @@ docker run -p 8501:8501 solarcast     # then open http://localhost:8501
 | `src/solarcast/baselines.py`, `evaluate.py` | Baselines, metrics, walk-forward test |
 | `src/solarcast/models/` | LightGBM, LSTM, the combined forecast and the backtest |
 | `src/solarcast/pipeline.py` | Daily job: new data, forecast, scores |
-| `app/` | Dashboard: `streamlit_app.py` and its look in `style.css`, reads only `published/` |
+| `app/` | Dashboard, reads only `published/`. `views/` holds the pages, `tables.py` the numbers, `ui.py` the charts |
 | `.github/workflows/` | Daily forecast, and tests on every push |
 | `notebooks/` | Data exploration and error analysis |
 | `Docs/PROGRESS_LOG.md` | Decisions, results and open issues |

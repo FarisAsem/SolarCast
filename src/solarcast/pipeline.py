@@ -3,7 +3,7 @@
     python -m solarcast.pipeline
 
 Meant to run at about 08:00 UTC. Safe to run again: a day that already has a
-forecast keeps it. Writes three small files, which the dashboard reads:
+forecast keeps it. Writes four small files, which the dashboard reads:
 
 - published/forecasts.csv -- one row per forecast hour. Rows are only ever
   added, never changed, so the file shows what was really predicted.
@@ -11,6 +11,7 @@ forecast keeps it. Writes three small files, which the dashboard reads:
 - published/results.csv   -- every past forecast hour next to the actual
   generation, the baselines and the official forecast.
 - published/metrics.csv   -- error per day and forecast.
+- published/weather.csv   -- weather forecast for tomorrow at the 10 places.
 """
 
 from __future__ import annotations
@@ -89,6 +90,24 @@ def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataF
     ).join(forecast.mul(capacity_mw, axis=0).add_suffix("_mw").round(1))
 
 
+def weather_for_map(
+    con: duckdb.DuckDBPyConnection, hours: pd.DatetimeIndex, settings: Settings
+) -> pd.DataFrame:
+    """The weather behind the forecast, one row per hour and place, for the dashboard's map."""
+    columns = ["shortwave_radiation", "cloud_cover", "temperature_2m"]
+    places = pd.DataFrame(
+        [(place.name, place.lat, place.lon) for place in settings.locations],
+        columns=["location", "lat", "lon"],
+    )
+    weather = con.execute("SELECT * FROM weather_da").df()
+    # Open-Meteo stamps the radiation of an hour at its end, we use its start.
+    weather = weather.set_index("hour_utc").pivot(columns="location")[columns]
+    weather["shortwave_radiation"] = weather["shortwave_radiation"].shift(-1, freq="h")
+    weather = weather.reindex(hours)
+    table = weather.stack("location").reset_index().merge(places, on="location")
+    return table[["hour_utc", "location", "lat", "lon", *columns]].round(dict.fromkeys(columns, 1))
+
+
 def read_forecasts(path: Path) -> pd.DataFrame:
     """published/forecasts.csv, indexed by hour_utc."""
     frame = pd.read_csv(path, parse_dates=["hour_utc", "made_at", "actuals_until"])
@@ -154,8 +173,12 @@ def main() -> None:
         forecast = make_forecast(con, now)
         added = add_forecast(forecast, path)
         results, metrics = score(con, read_forecasts(path), settings)
+        weather = weather_for_map(con, forecast.index, settings)
     finally:
         con.close()
+    weather_path = PUBLISHED_DIR / "weather.csv"
+    if added or not weather_path.exists():  # a kept forecast also keeps its weather
+        weather.to_csv(weather_path, index=False, lineterminator="\n")
     results.to_csv(PUBLISHED_DIR / "results.csv", lineterminator="\n")
     metrics.to_csv(PUBLISHED_DIR / "metrics.csv", index=False, lineterminator="\n")
 

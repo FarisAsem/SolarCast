@@ -43,6 +43,9 @@ _Last updated: 28 December 2026 (newer weather tested on the test year, first fo
 - [x] `models/lgbm.py`: train, predict, and `python -m solarcast.models.lgbm` for the results table. Save/load comes with the daily pipeline (Phase 5)
 - [x] **First LightGBM result** (untuned, walk-forward, 4,632 daylight hours, Dec 2025 - Nov 2026):
 - [x] Dashboard redesigned: the next forecast in one dark panel with one big number and its curve, average errors as bars, sections side by side on a computer and below each other on a phone. Colors checked for color blindness. The look that Streamlit's settings can't do is in app/style.css
+- [x] Dashboard rebuilt with four pages: Forecast (with a likely range, a weather map and the two models), Accuracy (all measures, error by month and hour, a check of the range, every live forecast), History (any day, week or month) and Method. CSV downloads on every data page
+- [x] Likely range: the errors of the 300 past forecasts that were about as high, without the 10% at each end. Checked month by month with the errors of the other months only: 78% of the hours were inside (goal 80%), but far fewer in January
+- [x] The daily job also saves the weather at the 10 places for the map (`published/weather.csv`)
 
 | Forecast | MAE (MW) | RMSE (MW) | nMAE | Skill vs persistence |
 |---|---|---|---|---|

@@ -1,15 +1,17 @@
 [theme]
 base = "light"
-primaryColor = "#1f6fd1"
+primaryColor = "#1f5fb8"
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f5f8"
+secondaryBackgroundColor = "#eaeef3"
 textColor = "#14202e"
-linkColor = "#1f6fd1"
+linkColor = "#1f5fb8"
 borderColor = "#d9dfe7"
-baseRadius = "0.6rem"
-baseFontSize = 17
-headingFont = "'Bricolage Grotesque':https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..700&display=swap, sans-serif"
-headingFontSizes = ["2.1rem", "1.75rem", "1.2rem"]
+dataframeHeaderBackgroundColor = "#f4f6f9"
+baseRadius = "0.5rem"
+baseFontSize = 16
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400..700&display=swap, sans-serif"
+headingFontSizes = ["2rem", "1.5rem", "1.15rem"]
+headingFontWeights = [600, 600, 600]
 
 [client]
 toolbarMode = "minimal"

@@ -1,61 +1,132 @@
 /* What Streamlit's theme settings can't do. st.container(key="x") gets the class .st-key-x. */
 
-[data-testid="stMainBlockContainer"] {
-  max-width: 1160px;
-  padding-top: 5rem; /* Streamlit's own bar covers the first 3.75rem */
+.stApp {
+  background: #f4f6f9;
 }
-/* Clear space between the sections. */
+[data-testid="stMainBlockContainer"] {
+  max-width: 1240px;
+  padding-top: 5.5rem; /* the menu bar covers the first 3.75rem */
+  padding-bottom: 2rem;
+}
+[data-testid="stHeader"] {
+  background: #ffffff;
+  border-bottom: 1px solid #d9dfe7;
+}
+[data-testid="stMainBlockContainer"] h1 {
+  padding: 0;
+}
 [data-testid="stMainBlockContainer"] h2 {
-  padding-top: 2rem;
+  padding: 1rem 0 0;
+}
+/* Streamlit pulls the next element up after a text. The gaps here are even instead. */
+[data-testid="stMarkdownContainer"] {
+  margin-bottom: 0;
+}
+[data-testid="stMarkdownContainer"] > :last-child {
+  margin-bottom: 0;
+}
+[data-testid="stMarkdownContainer"] table {
+  width: 100%;
 }
 
-/* The forecast for tomorrow: a dark sky, so that the orange curve glows. */
+/* White boxes: every container whose key starts with "panel_". */
+[class*="st-key-panel_"] {
+  background: #ffffff;
+  border: 1px solid #d9dfe7;
+  border-radius: 0.6rem;
+  padding: 1.1rem 1.25rem 1.25rem;
+  gap: 0.75rem;
+}
+[class*="st-key-panel_"] h3 {
+  padding: 0;
+}
+
+/* Status line under the title. */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+  font-size: 0.92rem;
+  color: #536274;
+}
+.status b {
+  color: #14202e;
+  font-weight: 600;
+}
+.status .dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  margin-right: -0.75rem;
+}
+.status .good { background: #1a8f4c; }
+.status .late { background: #d99100; }
+.status .old { background: #c9302c; }
+
+/* Key figures: label, value and note. */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+.label,
+.note {
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: #536274;
+}
+.stats .value {
+  font-size: 1.7rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* The next forecast: a dark sky, so that the curve glows. */
 .st-key-hero {
   background: linear-gradient(180deg, #0c1a2c 0%, #16304c 100%);
-  border-radius: 1.25rem;
-  padding: clamp(1.25rem, 3vw, 2.5rem);
-  margin-top: 0.5rem;
-}
-.st-key-hero h2 {
-  font-size: 1.6rem;
-  padding-top: 0;
+  border-radius: 0.9rem;
+  padding: clamp(1.25rem, 2.6vw, 2rem);
 }
 .st-key-hero h2,
 .st-key-hero p,
-.st-key-hero [data-testid="stMetricValue"] {
+.st-key-hero .value {
   color: #ffffff;
 }
-.st-key-hero [data-testid="stMetricLabel"] p,
-.st-key-hero [data-testid="stCaptionContainer"] p {
+.st-key-hero h2 {
+  padding: 0;
+}
+.st-key-hero .label,
+.st-key-hero .note {
   color: #b4c3d6;
 }
-.st-key-hero [data-testid="stCaptionContainer"] {
-  opacity: 1;
+.st-key-hero .stats {
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding-top: 1.1rem;
 }
-/* The one big number of the page. */
-.st-key-energy [data-testid="stMetricValue"] {
-  font-size: clamp(3.4rem, 8vw, 5rem);
+.big .value {
+  font-size: clamp(3.2rem, 7vw, 4.6rem);
   font-weight: 600;
-  line-height: 1.05;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
 }
 
 /* Bars for the average errors: name and value above, bar below. */
 .errors {
   display: grid;
-  gap: 0.85rem;
-  margin: 0.25rem 0 1.25rem;
+  gap: 0.8rem;
 }
 .errors .row {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.25rem;
 }
 .errors .value {
   font-weight: 600;
   white-space: nowrap;
 }
 .errors .bar {
-  height: 0.7rem;
+  height: 0.6rem;
   border-radius: 0 4px 4px 0;
 }

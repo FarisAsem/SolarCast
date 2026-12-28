@@ -114,6 +114,19 @@ def test_saved_forecasts_are_never_changed(con, tmp_path):
     assert (pipeline.read_forecasts(path)["capacity_mw"] == 1000).all()
 
 
+def test_map_weather_has_the_radiation_moved_to_its_hour(con):
+    hours = pd.date_range("2024-06-21", periods=24, freq="h", tz="UTC", name="hour_utc")
+    settings = load_settings()
+    con.execute(
+        "UPDATE weather_da SET shortwave_radiation = 777 WHERE hour_utc = '2024-06-21 11:00'"
+    )
+    weather = pipeline.weather_for_map(con, hours, settings)
+    assert len(weather) == 24 * len(settings.locations)
+    # Stamped 11:00 by Open-Meteo = the hour that starts at 10:00.
+    is_moved = weather["shortwave_radiation"] == 777
+    assert (weather.loc[is_moved, "hour_utc"].dt.hour == 10).all() and is_moved.any()
+
+
 # --- scoring -----------------------------------------------------------------
 
 
