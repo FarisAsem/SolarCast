@@ -12,6 +12,7 @@ requires-python = ">=3.12"
 authors = [{ name = "Faris Bani Hani" }]
 
 dependencies = [
+    "numpy<2.6",  # TensorFlow 2.22 can't be imported with NumPy 2.6
     "pandas",
     "pyarrow",
     "requests",
