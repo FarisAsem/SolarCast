@@ -19,17 +19,24 @@ class NotFoundError(RuntimeError):
     """The server answered 404: this file doesn't exist (yet)."""
 
 
-def get_with_retry(url: str, params: dict[str, Any]) -> Any:
+class BadRequestError(RuntimeError):
+    """The server answered 400: it can't answer this request (yet)."""
+
+
+def get_with_retry(url: str, params: dict[str, Any], timeout: float = 30) -> Any:
     """GET with exponential backoff on failure. Raises after MAX_RETRIES.
 
-    A 404 raises NotFoundError at once: asking again wouldn't help.
+    A 404 or 400 raises its own error at once: asking again wouldn't help.
+    `timeout` is in seconds.
     """
     last_error: Exception | None = None
     for attempt in range(MAX_RETRIES):
         try:
-            response = requests.get(url, params=params, timeout=30)
+            response = requests.get(url, params=params, timeout=timeout)
             if response.status_code == 404:
                 raise NotFoundError(f"Not found: {response.url}")
+            if response.status_code == 400:
+                raise BadRequestError(response.text[:200])
             if response.status_code == 429 or response.status_code >= 500:
                 raise requests.HTTPError(
                     f"Retryable status {response.status_code} for {response.url}"

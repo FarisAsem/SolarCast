@@ -4,15 +4,11 @@ on:
   schedule:
     # UTC. The first run makes the forecast. The others only matter if it
     # failed or never started: a day that already has a forecast keeps it.
-    # GitHub has started planned runs almost 6 hours late or not at all, so
-    # there are many, and they begin long before 08:00.
-    - cron: "37 1 * * *"
-    - cron: "37 2 * * *"
-    - cron: "37 3 * * *"
-    - cron: "37 4 * * *"
-    - cron: "37 5 * * *"
-    - cron: "37 6 * * *"
-    - cron: "37 7 * * *"
+    # GitHub has started planned runs hours late or not at all, so there are
+    # many. A run that starts early waits until the newest weather forecast
+    # is there (about 06:00).
+    - cron: "47 1 * * *"
+    - cron: "17,47 2-7 * * *"
     - cron: "7 11 * * *"
   workflow_dispatch: # start it by hand from the Actions tab
   push: # run once whenever this file changes, to test it
@@ -28,7 +24,7 @@ concurrency:
 jobs:
   forecast:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 355 # it may wait from 01:47 to 07:15
     steps:
       - uses: actions/checkout@v5
         with:

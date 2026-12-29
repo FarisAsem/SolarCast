@@ -4,8 +4,10 @@ One row per hour, indexed by hour_utc (the *start* of the hour, like the
 generation data). Every feature for target day D must already be known at
 ~08:00 UTC on D-1:
 
-- Weather: a forecast, never an observation. Which forecast run it comes
-  from is decided where the weather is downloaded (ingest/open_meteo.py).
+- Weather: forecasts, never observations. The main one is ECMWF's run from
+  00:00 UTC on D-1 (ingest/morning_run.py). A second one was made 48 hours
+  ahead (ingest/open_meteo.py). They make partly different mistakes, so the
+  models do better with both than with either one.
 - Sun position and calendar: can be calculated years ahead.
 - Past generation: only up to D-2, the last complete day. Reuses the lags
   from baselines.py, so there is one tested definition of "last full day".
@@ -25,20 +27,16 @@ from solarcast.baselines import (
 )
 from solarcast.config import Location, load_settings
 from solarcast.evaluate import capacity_for_hours
+from solarcast.ingest.open_meteo import PRECEDING_HOUR_VARIABLES
 
 TARGET = "capacity_factor"
 
-# Open-Meteo gives these for the hour *before* the timestamp (mean or sum),
-# but our hours are labelled by their start. cloud_cover and temperature_2m
-# are values at the timestamp itself.
-PRECEDING_HOUR_VARIABLES = [
-    "shortwave_radiation",
-    "direct_radiation",
-    "diffuse_radiation",
-    "snowfall",
-]
 INSTANT_VARIABLES = ["cloud_cover", "temperature_2m"]
 WEATHER_VARIABLES = PRECEDING_HOUR_VARIABLES + INSTANT_VARIABLES
+
+# What the models also get from the 48-hour forecast, with this ending.
+OLDER_VARIABLES = ["shortwave_radiation", "cloud_cover"]
+OLDER = "_48h"
 
 # Below this clear-sky radiation (W/m2) the sun is so low that dividing by
 # it gives meaningless ratios.
@@ -52,14 +50,15 @@ YIELD_DAYS = (7, 30)
 def weather_features(weather: pd.DataFrame) -> pd.DataFrame:
     """Country means of every weather variable, plus radiation per location.
 
-    `weather` is the long weather_da table [location, hour_utc, ...]. A mean
-    is NaN if any location is missing, so it always covers the same places.
+    `weather` is a long table [location, hour_utc, ...]. A mean is NaN if any
+    location is missing, so it always covers the same places.
     """
     columns = {}
     for variable in WEATHER_VARIABLES:
         by_location = weather.pivot(index="hour_utc", columns="location", values=variable)
         if variable in PRECEDING_HOUR_VARIABLES:
-            # The value stamped 11:00 covers 10:00-11:00: move it to 10:00.
+            # The value stamped 11:00 covers 10:00-11:00. Our hours are
+            # labelled by their start, so move it to 10:00.
             by_location = by_location.shift(-1, freq="h").reindex(by_location.index)
         columns[variable] = by_location.mean(axis=1, skipna=False)
         if variable == "shortwave_radiation":
@@ -134,11 +133,28 @@ def recent_yield(radiation: pd.Series, past_mw: pd.Series) -> pd.DataFrame:
     )
 
 
+def clear_sky_index(radiation: pd.Series, clear_sky: pd.Series) -> pd.Series:
+    """Forecast radiation as a share of a cloudless sky's radiation.
+
+    1 = cloudless, near 0 = heavy cloud. Tells the model how cloudy it is
+    separately from how high the sun is.
+    """
+    return (radiation / clear_sky.where(clear_sky > MIN_CLEAR_SKY)).clip(upper=1.5)
+
+
+def older_weather_features(older_weather: pd.DataFrame, clear_sky: pd.Series) -> pd.DataFrame:
+    """Country means of the 48-hour forecast, for the hours of `clear_sky`."""
+    older = weather_features(older_weather)[OLDER_VARIABLES].reindex(clear_sky.index)
+    older["clear_sky_index"] = clear_sky_index(older["shortwave_radiation"], clear_sky)
+    return older.add_suffix(OLDER)
+
+
 def build_features(
     weather: pd.DataFrame,
     past_mw: pd.Series,
     capacity_mw: pd.Series,
     locations: tuple[Location, ...],
+    older_weather: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """All model inputs, one row per hour in `weather`.
 
@@ -146,16 +162,14 @@ def build_features(
     lie beyond the end of `past_mw`, the generation so far. Include at least 32
     days of weather before the target day, so the look-back windows are filled.
     `capacity_mw` is the installed capacity for every hour in `weather`.
+    `older_weather` adds a few columns from a second, older forecast.
     """
     features = weather_features(weather)
     hours = features.index
     features = features.join([solar_features(hours, locations), calendar_features(hours)])
 
-    # Clear-sky index: 1 = cloudless, near 0 = heavy cloud. Tells the model
-    # how cloudy it is separately from how high the sun is.
     clear_sky = features["clear_sky_radiation"]
-    index = features["shortwave_radiation"] / clear_sky.where(clear_sky > MIN_CLEAR_SKY)
-    features["clear_sky_index"] = index.clip(upper=1.5)
+    features["clear_sky_index"] = clear_sky_index(features["shortwave_radiation"], clear_sky)
 
     # Past generation is divided by the capacity of the *target* day. With the
     # capacity of its own day, the yearly update on 1 January would look like
@@ -165,23 +179,36 @@ def build_features(
     past["last_7_full_days"] = seasonal_naive(past_mw, target_index=hours)
     past = past.div(capacity_mw.reindex(hours), axis=0)
 
-    return features.join([snow_features(features["snowfall"]), past])
+    features = features.join([snow_features(features["snowfall"]), past])
+    if older_weather is not None:
+        features = features.join(older_weather_features(older_weather, clear_sky))
+    return features
 
 
-def load_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def load_features(con: duckdb.DuckDBPyConnection, morning_run: bool = True) -> pd.DataFrame:
     """Features for every hour with a weather row, plus the target.
 
     The target is NaN where generation isn't known yet, such as tomorrow.
+    With `morning_run=False` only the 48-hour weather is used. That is the
+    fallback for a day on which the newer forecast is missing.
     """
     actual_mw = load_hourly_series(con, "actuals")
     capacity = con.execute("SELECT month, installed_mw FROM capacity").df()
-    weather = con.execute("SELECT * FROM weather_da").df()
+    weather, older_weather = con.execute("SELECT * FROM weather_da").df(), None
+    if morning_run:
+        weather, older_weather = con.execute("SELECT * FROM weather_morning").df(), weather
 
     hours = pd.DatetimeIndex(weather["hour_utc"].unique()).sort_values()
     capacity_mw = capacity_for_hours(capacity, hours)
-    data = build_features(weather, actual_mw, capacity_mw, load_settings().locations)
+    data = build_features(weather, actual_mw, capacity_mw, load_settings().locations, older_weather)
     data[TARGET] = actual_mw.reindex(data.index) / capacity_mw
     return data
+
+
+def with_weather(data: pd.DataFrame) -> pd.DataFrame:
+    """Only the hours with complete weather: drops gaps and the archive's edges."""
+    older = [f"{variable}{OLDER}" for variable in OLDER_VARIABLES]
+    return data.dropna(subset=[*WEATHER_VARIABLES, *data.columns.intersection(older)])
 
 
 def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -190,5 +217,4 @@ def load_model_data(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     Ready for evaluate.walk_forward(data, TARGET, ...). Multiply predictions
     by installed capacity to get MW.
     """
-    # Drops the hours before the weather archive starts, and future hours.
-    return load_features(con).dropna(subset=[TARGET, *WEATHER_VARIABLES])
+    return with_weather(load_features(con)).dropna(subset=[TARGET])

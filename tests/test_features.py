@@ -103,6 +103,21 @@ def test_moved_radiation_agrees_with_the_sun_on_real_data(monkeypatch):
     assert (elevation[radiation > 0] > 0).all()
 
 
+def test_older_weather_only_adds_its_own_columns():
+    hours = _hours("2024-06-01", 3)
+    weather, older, past = _weather(hours), _weather(hours, seed=5), _past(hours)
+    capacity = pd.Series(1.0, index=hours)
+    alone = ft.build_features(weather, past, capacity, LOCATIONS)
+    both = ft.build_features(weather, past, capacity, LOCATIONS, older)
+    only_older = ft.build_features(older, past, capacity, LOCATIONS)
+
+    added = ["shortwave_radiation", "cloud_cover", "clear_sky_index"]
+    assert list(both.columns) == [*alone.columns, *(f"{name}_48h" for name in added)]
+    pd.testing.assert_frame_equal(both[alone.columns], alone)
+    for name in added:  # moved by one hour in the same way
+        pd.testing.assert_series_equal(both[f"{name}_48h"], only_older[name], check_names=False)
+
+
 def test_mean_is_missing_if_one_location_is_missing():
     hours = _hours("2024-06-01", 1)
     weather = _weather(hours)
@@ -190,6 +205,7 @@ def test_load_model_data_joins_everything_and_drops_unusable_hours():
     con = duckdb.connect(":memory:")
     con.execute("SET TimeZone='UTC'")
     _write_table(con, "weather_da", weather)
+    _write_table(con, "weather_morning", weather)
     _write_table(con, "actuals", pd.DataFrame({"hour_utc": hours, "solar_mw": 500.0}))
     month = pd.to_datetime(["2024-06-01"], utc=True)
     _write_table(con, "capacity", pd.DataFrame({"month": month, "installed_mw": [1000.0]}))

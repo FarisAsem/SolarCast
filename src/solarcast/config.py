@@ -32,6 +32,7 @@ class ApiConfig:
     energy_charts_base: str
     smard_base: str
     open_meteo_previous_runs_base: str
+    open_meteo_single_runs_base: str
 
 
 @dataclass(frozen=True)

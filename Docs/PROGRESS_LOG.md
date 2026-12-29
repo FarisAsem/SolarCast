@@ -1,10 +1,10 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 28 December 2026 (newer weather tested on the test year, first forecast on time)_
+_Last updated: 29 December 2026 (newer weather and new dashboard online)_
 
 ## Current status
 - **Phase:** 6 – polish. Phases 1 to 5 are done
-- **Overall:** SolarCast (LightGBM and an LSTM averaged, then level-corrected) has a 63% lower error than persistence (nMAE 1.7% against 4.6%). The official forecast is at 1.2%.
+- **Overall:** SolarCast (LightGBM and an LSTM averaged, then level-corrected) has a 67% lower error than persistence (nMAE 1.5% against 4.6%). The official forecast is at 1.2%.
 
 ## Environment
 - OS: Windows 11 Pro
@@ -86,6 +86,7 @@ _Last updated: 28 December 2026 (newer weather tested on the test year, first fo
   - The daily job uses the same code as the backtest (`blend.forecast_months`). Replayed for 15 July and 1 November 2026: at most 61 MW apart in any hour
 - [x] **Dashboard rebuilt:** the main result at the top, a day picker for the whole test year (typical day, biggest miss, most and least solar power, all chosen by a rule), a comparison with the same time last year, and a short explanation. The backtest now also writes `published/backtest_hourly.csv` (daylight hours, 210 KB) for it
 - [x] **Docker image** for the dashboard and the daily job. GitHub builds and starts it on every push
+- [x] **Newer weather built in** (28 December): `ingest/morning_run.py`, table `weather_morning`, `_48h` columns in `features.py`, waiting and fallback in `pipeline.py`, tests, notebook and README updated
 
 ## Decisions log
 | Date | Decision | Reason |
@@ -113,6 +114,10 @@ _Last updated: 28 December 2026 (newer weather tested on the test year, first fo
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 28 Dec 2026 | Two weather forecasts as input: ECMWF's 00 UTC run of the same morning, and the 48-hour one | Validation year: 1.88% to 1.66%, better in 11 of 12 months. Test year, run once: 1.72% to 1.53% (95% range of the gain 0.11 to 0.27 points). The new run alone brought no clear gain (LightGBM with correction 1.96% to 1.93%): the two make partly different mistakes |
+| 28 Dec 2026 | Training starts on 15 March 2024 instead of 20 January | Open-Meteo's archive of single runs starts there. With the old weather, the shorter history changed the test year only from 1.71% to 1.72% |
+| 28 Dec 2026 | Past morning runs are kept in the repo as one 1.5 MB file | Every day needs its own slow request, so all of them take hours. The daily job must be able to start from an empty cache |
+| 28 Dec 2026 | The job waits for the newest weather until 07:15 UTC, then uses the 48-hour weather | A forecast before 08:00 UTC matters more than the best input. Early starts can wait, so late starts by GitHub do less harm |
 | 26 Dec 2026 | Level correction with 21 days, plus 10 days counted as "no error" | Windows of 14 to 30 days gave almost the same result on the validation year (1.84% to 1.87%). The 10 neutral days keep a few unusual days from changing the forecast much |
 | 26 Dec 2026 | Past generation is divided by the capacity of the target day | Divided by its own day's capacity, generation seemed to jump on 1 January, when SMARD's figure rose from 86 to 103 GW |
 | 26 Dec 2026 | No prices or holidays as model inputs | Tested on the validation year with LightGBM (3 random starts): 2.02% to 2.03% against 2.02% without. Even tomorrow's real price, which isn't known at 08:00 UTC, only gives 1.99% |
@@ -136,10 +141,11 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 | Persistence | 4,746 | 4.6% | 0 | −2.80 |
 | Seasonal naive | 4,504 | 4.4% | 0.05 | −2.60 |
 | Official forecast | 1,250 | 1.2% | 0.74 | 0 |
-| LightGBM | 1,936 | 1.9% | 0.59 | −0.55 |
-| LSTM | 1,824 | 1.8% | 0.62 | −0.46 |
-| Average of both | 1,802 | 1.8% | 0.62 | −0.44 |
-| **SolarCast (with level correction)** | **1,750** | **1.7%** | **0.63** | **−0.40** |
+| LightGBM | 1,832 | 1.8% | 0.61 | −0.47 |
+| LSTM | 1,692 | 1.7% | 0.64 | −0.35 |
+| Average of both | 1,664 | 1.6% | 0.65 | −0.33 |
+| **SolarCast (with level correction)** | **1,572** | **1.5%** | **0.67** | **−0.26** |
+| _SolarCast before the newer weather_ | _1,750_ | _1.7%_ | _0.63_ | _−0.40_ |
 
 ## Open issues / questions
 - The quality report flags issues, but the daily job continues anyway. It stops only if tomorrow's weather is incomplete.
@@ -155,9 +161,11 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **Another idea for the weather input:** more locations. V2.
 - **SMARD's solar data was a day late on all three mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, on 28 December at 05:30 on 26 December, while wind was more up to date. All in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` until the first normal week of January. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
 - **GitHub starts the planned runs very late or not at all:** the only ones so far began on 26 December at 16:50 and on 27 December at 17:21 UTC, although there were several each morning. On 28 December none of the hourly starts from 01:37 to 05:37 had begun by 05:58, so that forecast (the first one on time) was started by hand. A more reliable start is needed.
-- **Newer weather works, but is not in the live forecast yet:** ECMWF's 00 UTC run of the same morning *together with* the 48-hour weather. Validation year: nMAE 1.88% to 1.66%, better in 11 of 12 months. Test year, run once: 1.72% to 1.53% (95% range of the gain 0.11 to 0.27 points, 11 of 12 months); MAE 1,572 MW and skill 0.67 against 1,750 MW and 0.63 for the live version. Both sides were trained from 16 March 2024, where the archive starts. Alone it brings no clear gain. On 28 December the run arrived between 05:47 and 05:57 UTC. Needed for the live forecast: a start after about 06:00, the 48-hour weather as fallback, and the past runs in the repo (1.5 MB), because downloading them takes hours.
+- **Newer weather in the daily job:** on 28 December the 00 UTC run could be downloaded between 05:47 and 05:57 UTC. Watch for a few weeks how often it is too late and the job falls back to the 48-hour weather ("WARNING: the newest weather is missing" in the run's log).
+- **Forecasts for 26 to 29 December were made with the 48-hour weather only,** before the newer weather was added. Keep that in mind when judging the live results.
+- **`history/weather_morning.parquet` ends on a fixed day** (now 29 December 2026). The daily job downloads later days and keeps them in GitHub's cache. Once in a while, download the missing days and run `python -m solarcast.ingest.morning_run`, so that a lost cache doesn't mean hours of downloading.
 
 ## Next 3 tasks
-1. Build the newer weather into the daily forecast, and find a reliable way to start the job
+1. Find a reliable way to start the daily job, and check how often the newest weather is in time
 2. Check the first week of automatic forecasts
 3. Explain the whole project in interview style, module by module

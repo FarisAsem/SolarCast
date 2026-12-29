@@ -8,7 +8,7 @@ import ui
 
 STEPS = {
     "1. Get the weather": "Forecasts of sun, clouds, temperature and snow for 10 places in "
-    "Germany.",
+    "Germany: the newest one and an older one.",
     "2. Ask two models": "Decision trees (LightGBM) and a neural network (LSTM) each predict the "
     "solar power. The forecast is their average.",
     "3. Correct the level": "If the last three weeks were forecast too high or too low, the next "

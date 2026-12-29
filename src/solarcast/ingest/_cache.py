@@ -39,7 +39,7 @@ def _next_month(month_start: dt.date) -> dt.date:
     return dt.date(year + (month // 12), (month % 12) + 1, 1)
 
 
-def _write_json(path: Path, payload: Any) -> None:
+def write_json(path: Path, payload: Any) -> None:
     """Write via a temp file, so an interrupted run can't leave a broken cache file."""
     tmp_path = path.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -77,7 +77,7 @@ def fetch_months(
 
         payload = fetch_month(month_start, min(month_end, end_date))
         path = final_path if is_final else partial_path
-        _write_json(path, payload)
+        write_json(path, payload)
         if is_final:
             partial_path.unlink(missing_ok=True)
         paths.append(path)

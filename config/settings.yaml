@@ -52,3 +52,4 @@ api:
   energy_charts_base: https://api.energy-charts.info
   smard_base: https://www.smard.de/app/chart_data
   open_meteo_previous_runs_base: https://previous-runs-api.open-meteo.com/v1/forecast
+  open_meteo_single_runs_base: https://single-runs-api.open-meteo.com/v1/forecast

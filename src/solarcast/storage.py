@@ -3,12 +3,13 @@
 Reads whatever is already cached under data/raw/ (see the ingest/ modules --
 this module does no fetching itself), cleans it,
 aggregates sub-hourly series to hourly means, runs data-quality checks, and
-writes four tables to data/processed/solarcast.duckdb:
+writes five tables to data/processed/solarcast.duckdb:
 
 - actuals(hour_utc, solar_mw)              -- national, from settings.power_source
 - official_forecast(hour_utc, solar_mw)    -- national, from settings.power_source
 - capacity(month, installed_mw)            -- national installed PV, monthly
-- weather_da(location, hour_utc, ...)      -- per-location day-ahead weather
+- weather_da(location, hour_utc, ...)      -- per-location weather, forecast 48 hours ahead
+- weather_morning(location, hour_utc, ...) -- the same from the newest run before our cutoff
 
 Everything is stored in UTC; convert to Europe/Berlin only for
 display.
@@ -27,8 +28,8 @@ import pandas as pd
 
 from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.ingest import energy_charts as ec
+from solarcast.ingest import morning_run, smard
 from solarcast.ingest import open_meteo as om
-from solarcast.ingest import smard
 
 DB_PATH = REPO_ROOT / "data" / "processed" / "solarcast.duckdb"
 BACKTEST_PATH = DB_PATH.with_name("backtest.parquet")  # hourly, written by models/blend.py
@@ -296,12 +297,23 @@ def load_weather_da(settings: Settings | None = None) -> tuple[pd.DataFrame, Qua
     raw, n_dupe = _dedupe(raw, ["location", "timestamp_utc"])
     raw = raw.sort_values(["location", "timestamp_utc"]).reset_index(drop=True)
     raw = raw.rename(columns={"timestamp_utc": "hour_utc"})
+    return raw, _weather_report("weather_da", raw, n_dupe)
+
+
+def load_weather_morning(settings: Settings | None = None) -> tuple[pd.DataFrame, QualityReport]:
+    """Weather from ECMWF's morning runs -> hourly [location, hour_utc, ...]."""
+    raw = morning_run.load_all(settings or load_settings())
+    return raw, _weather_report("weather_morning", raw, n_dupe=0)
+
+
+def _weather_report(table: str, raw: pd.DataFrame, n_dupe: int) -> QualityReport:
+    """Quality report for a per-location hourly weather table."""
     value_cols = om.HOURLY_VARIABLES
     # DST check on one location is enough: all 10 come from the same call.
     first_location = raw[raw["location"] == raw["location"].iloc[0]] if not raw.empty else raw
 
-    report = QualityReport(
-        table="weather_da",
+    return QualityReport(
+        table=table,
         row_count=len(raw),
         duplicate_timestamps=n_dupe,
         missing_hours=_count_missing_hours(raw, "hour_utc", group_cols=["location"]),
@@ -309,7 +321,6 @@ def load_weather_da(settings: Settings | None = None) -> tuple[pd.DataFrame, Qua
         incomplete_days=len(_incomplete_days(raw, "hour_utc", group_cols=["location"])),
         notes=_dst_spot_check(first_location, "hour_utc", value_cols),
     )
-    return raw, report
 
 
 def _write_table(con: duckdb.DuckDBPyConnection, table: str, df: pd.DataFrame) -> None:
@@ -339,6 +350,7 @@ def build_database(
             ("official_forecast", load_official_forecast),
             ("capacity", load_capacity),
             ("weather_da", load_weather_da),
+            ("weather_morning", load_weather_morning),
         ]:
             df, report = loader(settings)
             _write_table(con, table, df)

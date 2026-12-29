@@ -16,6 +16,7 @@ COPY src ./src
 RUN pip install --no-cache-dir -e .
 
 COPY config ./config
+COPY history ./history
 COPY .streamlit ./.streamlit
 COPY app ./app
 COPY published ./published

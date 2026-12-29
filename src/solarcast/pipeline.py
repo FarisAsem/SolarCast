@@ -2,8 +2,10 @@
 
     python -m solarcast.pipeline
 
-Meant to run at about 08:00 UTC. Safe to run again: a day that already has a
-forecast keeps it. Writes four small files, which the dashboard reads:
+Can start any time after 00:00 UTC: it waits for the newest weather forecast,
+which arrives at about 06:00, and forecasts with the older one if it hasn't
+come by 07:15. Safe to run again: a day that already has a forecast keeps it.
+Writes four small files, which the dashboard reads:
 
 - published/forecasts.csv -- one row per forecast hour. Rows are only ever
   added, never changed, so the file shows what was really predicted.
@@ -17,6 +19,7 @@ forecast keeps it. Writes four small files, which the dashboard reads:
 from __future__ import annotations
 
 import datetime as dt
+import time
 from pathlib import Path
 
 import duckdb
@@ -26,13 +29,38 @@ from solarcast import storage
 from solarcast.baselines import LAST_FULL_DAY_LAG_DAYS, build_baseline_frame
 from solarcast.config import REPO_ROOT, Settings, load_settings
 from solarcast.evaluate import BASELINES, capacity_for_hours, daylight_mask, mae, nmae
-from solarcast.features import TARGET, WEATHER_VARIABLES, load_features
+from solarcast.features import TARGET, load_features, with_weather
+from solarcast.ingest import morning_run
 from solarcast.ingest import open_meteo as om
 from solarcast.models import blend
 
 PUBLISHED_DIR = REPO_ROOT / "published"
 CUTOFF = dt.time(8, 0)  # UTC, on the day before the target day
+WAIT_UNTIL = dt.time(7, 15)  # UTC. Loading and training then still end before the cutoff
+WAIT_SECONDS = 300
 FORECASTS = [*BASELINES, "solarcast_mw"]
+
+
+def fetch_morning_runs(today: dt.date, settings: Settings) -> None:
+    """Download the newest weather forecast for tomorrow, and older ones still missing.
+
+    If tomorrow's isn't there yet, ask again every few minutes until
+    WAIT_UNTIL. After that, go on without it: make_forecast() then uses the
+    48-hour weather alone.
+    """
+    print("Fetching ECMWF's morning run ...", flush=True)
+    tomorrow = today + dt.timedelta(days=1)
+    deadline = dt.datetime.combine(today, WAIT_UNTIL, dt.UTC)
+    for day in morning_run.missing_days(tomorrow):
+        while True:
+            try:
+                morning_run.fetch_day(day, settings)
+                break
+            except RuntimeError as error:  # not there yet, incomplete, or no answer
+                print(f"  {day}: {str(error)[:150]}", flush=True)
+                if day != tomorrow or dt.datetime.now(dt.UTC) >= deadline:
+                    break
+                time.sleep(WAIT_SECONDS)
 
 
 def fetch_latest(today: dt.date, settings: Settings) -> None:
@@ -61,7 +89,10 @@ def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataF
     tomorrow = today + pd.Timedelta(days=1)
     hours = pd.date_range(tomorrow, periods=24, freq="h", name="hour_utc")
 
-    data = load_features(con).dropna(subset=WEATHER_VARIABLES)
+    data = with_weather(load_features(con))
+    if not hours.isin(data.index).all():
+        print("WARNING: the newest weather is missing, using the 48-hour weather alone")
+        data = with_weather(load_features(con, morning_run=False))
     if not hours.isin(data.index).all():
         raise SystemExit(f"No complete weather forecast for {tomorrow:%Y-%m-%d} yet. Try later.")
     data = data[data.index <= hours[-1]]
@@ -99,11 +130,14 @@ def weather_for_map(
         [(place.name, place.lat, place.lon) for place in settings.locations],
         columns=["location", "lat", "lon"],
     )
-    weather = con.execute("SELECT * FROM weather_da").df()
-    # Open-Meteo stamps the radiation of an hour at its end, we use its start.
-    weather = weather.set_index("hour_utc").pivot(columns="location")[columns]
-    weather["shortwave_radiation"] = weather["shortwave_radiation"].shift(-1, freq="h")
-    weather = weather.reindex(hours)
+    for source in ("weather_morning", "weather_da"):  # the newest one, or else the older one
+        weather = con.execute(f"SELECT * FROM {source}").df()
+        # Open-Meteo stamps the radiation of an hour at its end, we use its start.
+        weather = weather.set_index("hour_utc").pivot(columns="location")[columns]
+        weather["shortwave_radiation"] = weather["shortwave_radiation"].shift(-1, freq="h")
+        weather = weather.reindex(hours)
+        if weather.notna().all(axis=None):
+            break
     table = weather.stack("location").reset_index().merge(places, on="location")
     return table[["hour_utc", "location", "lat", "lon", *columns]].round(dict.fromkeys(columns, 1))
 
@@ -162,8 +196,10 @@ def score(
 
 def main() -> None:
     settings = load_settings()
+    today = dt.datetime.now(dt.UTC).date()
+    fetch_morning_runs(today, settings)  # first, because it may have to wait
+    fetch_latest(today, settings)
     now = pd.Timestamp.now(tz="UTC")
-    fetch_latest(now.date(), settings)
     for report in storage.build_database(settings).values():
         print(str(report).splitlines()[0])
 

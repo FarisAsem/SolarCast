@@ -1,5 +1,7 @@
 """Open-Meteo client: 48-hour-old weather forecasts, for training and for tomorrow.
 
+They are always available in time. ingest/morning_run.py adds a newer forecast.
+
 Why 48 hours (LEAD_DAYS = 2)? "<var>_previous_dayN" is the value predicted
 N x 24 hours before the hour it is valid for. We forecast day D at 08:00 UTC
 on D-1. With N = 1 the value for 14:00 on D dates from 14:00 on D-1, which
@@ -42,6 +44,15 @@ HOURLY_VARIABLES = [
     "diffuse_radiation",
     "cloud_cover",
     "temperature_2m",
+    "snowfall",
+]
+
+# Open-Meteo gives these for the hour *before* the timestamp (mean or sum).
+# cloud_cover and temperature_2m are values at the timestamp itself.
+PRECEDING_HOUR_VARIABLES = [
+    "shortwave_radiation",
+    "direct_radiation",
+    "diffuse_radiation",
     "snowfall",
 ]
 

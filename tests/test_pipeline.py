@@ -11,7 +11,7 @@ import pytest
 
 from solarcast import pipeline, storage
 from solarcast.config import load_settings
-from solarcast.ingest import _http
+from solarcast.ingest import _http, morning_run
 from solarcast.ingest import open_meteo as om
 from solarcast.models import lgbm, lstm
 
@@ -45,6 +45,7 @@ def con() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(":memory:")
     con.execute("SET TimeZone='UTC'")
     storage._write_table(con, "weather_da", weather)
+    storage._write_table(con, "weather_morning", weather)
     storage._write_table(con, "actuals", power[power["hour_utc"] < "2024-06-20"])
     storage._write_table(con, "official_forecast", power)
     month = pd.to_datetime(["2024-04-01"], utc=True)
@@ -86,6 +87,25 @@ def test_missing_weather_stops_the_job(con):
         pipeline.make_forecast(con, NOW)
 
 
+def test_without_the_newest_weather_the_older_one_is_used(con, capsys):
+    # Make the two forecasts different, so that it matters which one is used.
+    con.execute("UPDATE weather_morning SET shortwave_radiation = shortwave_radiation * 2")
+    both = pipeline.make_forecast(con, NOW)
+    assert "WARNING" not in capsys.readouterr().out
+
+    con.execute("DELETE FROM weather_morning WHERE hour_utc > '2024-06-21 05:00'")
+    fallback = pipeline.make_forecast(con, NOW)
+    assert "using the 48-hour weather alone" in capsys.readouterr().out
+    assert fallback["solarcast_mw"].notna().all()
+    assert fallback["solarcast_mw"].max() == pytest.approx(500, rel=0.1)
+
+    # The values of the earlier morning runs don't matter then.
+    con.execute("UPDATE weather_morning SET shortwave_radiation = 1, cloud_cover = 1")
+    alone = pipeline.make_forecast(con, NOW)
+    assert alone["solarcast_mw"].tolist() == fallback["solarcast_mw"].tolist()
+    assert both["solarcast_mw"].tolist() != fallback["solarcast_mw"].tolist()
+
+
 def test_missing_last_day_gives_a_warning_but_still_a_forecast(con, capsys):
     con.execute("DELETE FROM actuals WHERE hour_utc >= '2024-06-19'")
     forecast = pipeline.make_forecast(con, NOW)
@@ -114,17 +134,22 @@ def test_saved_forecasts_are_never_changed(con, tmp_path):
     assert (pipeline.read_forecasts(path)["capacity_mw"] == 1000).all()
 
 
-def test_map_weather_has_the_radiation_moved_to_its_hour(con):
+def test_map_weather_is_the_newest_one_with_the_radiation_moved_to_its_hour(con):
     hours = pd.date_range("2024-06-21", periods=24, freq="h", tz="UTC", name="hour_utc")
     settings = load_settings()
+    con.execute("UPDATE weather_morning SET temperature_2m = 33")
     con.execute(
-        "UPDATE weather_da SET shortwave_radiation = 777 WHERE hour_utc = '2024-06-21 11:00'"
+        "UPDATE weather_morning SET shortwave_radiation = 777 WHERE hour_utc = '2024-06-21 11:00'"
     )
     weather = pipeline.weather_for_map(con, hours, settings)
     assert len(weather) == 24 * len(settings.locations)
+    assert (weather["temperature_2m"] == 33).all()
     # Stamped 11:00 by Open-Meteo = the hour that starts at 10:00.
     is_moved = weather["shortwave_radiation"] == 777
     assert (weather.loc[is_moved, "hour_utc"].dt.hour == 10).all() and is_moved.any()
+
+    con.execute("DELETE FROM weather_morning WHERE hour_utc > '2024-06-21 05:00'")
+    assert (pipeline.weather_for_map(con, hours, settings)["temperature_2m"] != 33).all()
 
 
 # --- scoring -----------------------------------------------------------------
@@ -157,6 +182,59 @@ def test_a_day_with_a_missing_daylight_hour_waits(con):
 
 
 # --- the whole job -----------------------------------------------------------
+
+
+class _Clock(dt.datetime):
+    """A clock that only moves when the job sleeps."""
+
+    time = dt.datetime(2024, 6, 20, 5, 30, tzinfo=dt.UTC)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.time
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[tuple[str, dt.date]]:
+    """Run fetch_morning_runs() without internet: what it asked for, and when."""
+    calls = []
+    monkeypatch.setattr(_Clock, "time", _Clock.time)
+    monkeypatch.setattr(pipeline.dt, "datetime", _Clock)
+    monkeypatch.setattr(
+        pipeline.time,
+        "sleep",
+        lambda seconds: setattr(_Clock, "time", _Clock.time + dt.timedelta(seconds=seconds)),
+    )
+    days = [dt.date(2024, 6, 21), dt.date(2024, 6, 20)]
+    monkeypatch.setattr(morning_run, "missing_days", lambda until: days)
+    return calls
+
+
+def _fetch_day(calls: list, arrives: str):
+    """A download in which the run for 21 June arrives at `arrives`; 20 June never does."""
+
+    def fetch_day(day, settings):
+        clock = f"{_Clock.time:%H:%M}"
+        calls.append((clock, day.day))
+        if day.day == 20 or clock < arrives:
+            raise _http.BadRequestError("run is not available")
+
+    return fetch_day
+
+
+def test_the_job_waits_for_the_newest_weather(monkeypatch, asked):
+    monkeypatch.setattr(morning_run, "fetch_day", _fetch_day(asked, arrives="05:50"))
+    pipeline.fetch_morning_runs(dt.date(2024, 6, 20), SETTINGS)
+    assert [clock for clock, day in asked if day == 21] == [
+        "05:30", "05:35", "05:40", "05:45", "05:50",
+    ]  # fmt: skip
+    assert asked[-1] == ("05:50", 20)  # a missing past day is asked for once, without waiting
+
+
+def test_the_job_stops_waiting_in_time(monkeypatch, asked):
+    monkeypatch.setattr(morning_run, "fetch_day", _fetch_day(asked, arrives="09:00"))
+    pipeline.fetch_morning_runs(dt.date(2024, 6, 20), SETTINGS)
+    assert asked[-1][0] == "07:15"
 
 
 def test_fetch_asks_for_the_day_after_tomorrow(monkeypatch):

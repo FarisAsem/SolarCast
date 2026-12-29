@@ -21,6 +21,7 @@ from pathlib import Path
 
 from solarcast import storage
 from solarcast.config import Settings, load_settings
+from solarcast.ingest import morning_run
 from solarcast.ingest import open_meteo as om
 from solarcast.ingest._cache import month_starts
 
@@ -77,6 +78,10 @@ def run_backfill(
     power.fetch_and_cache_capacity(settings)
     print(f"Fetching Open-Meteo weather, forecast {om.LEAD_DAYS} days ahead ...")
     om.fetch_range_chunked(settings.locations, start, end, settings)
+    days = morning_run.missing_days(end)
+    print(f"Fetching ECMWF's morning runs: {len(days)} day(s) that the repo doesn't have ...")
+    for day in days:
+        morning_run.fetch_day(day, settings)
 
     print("Building DuckDB ...")
     reports = storage.build_database(settings)
