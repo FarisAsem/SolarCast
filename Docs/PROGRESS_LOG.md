@@ -91,6 +91,7 @@ _Last updated: 29 December 2026 (newer weather and new dashboard online)_
 ## Decisions log
 | Date | Decision | Reason |
 |---|---|---|
+| 29 Dec 2026 | Every package has a fixed version in `constraints.txt` (made with `uv pip compile`, the command is at the top of the file) | NumPy 2.6.0 came out on 28 December at 19:11 UTC. Two hours later the daily job failed, because it always installed the newest versions and TensorFlow couldn't load with that one. Now versions only change on purpose, after the tests. The dashboard on Streamlit Cloud has its own short list, without fixed versions |
 | 10 Sep 2026 | V1 target = hourly German public solar generation, day-ahead | Clear signal, strong weather dependence, good first scope |
 | 10 Sep 2026 | Model capacity factor, not raw MW | Installed PV grows fast; keeps model valid over time |
 | 10 Sep 2026 | Weather inputs from Open-Meteo Previous Runs API (day-1 lead), Jan 2024 → now | Leakage-free, true day-ahead forecasts |
@@ -160,7 +161,7 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Another idea for the weather input:** more locations. V2.
 - **SMARD's solar data was a day late on all three mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, on 28 December at 05:30 on 26 December, while wind was more up to date. All in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` until the first normal week of January. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
-- **New package versions can stop the daily job:** NumPy 2.6.0 came out on 28 December at 19:11 UTC, and TensorFlow 2.22 crashed with it when loading. NumPy is limited to versions below 2.6 for now. The job always installs the newest versions of the other packages, so it could happen again. A fixed list of tested versions would prevent it.
+- **NumPy is limited to versions below 2.6,** because TensorFlow 2.22 crashes with 2.6 when loading. Remove the limit in `pyproject.toml` once a newer TensorFlow works with it.
 - **GitHub starts the planned runs very late or not at all:** the only ones so far began on 26 December at 16:50 and on 27 December at 17:21 UTC, although there were several each morning. On 28 December none of the hourly starts from 01:37 to 05:37 had begun by 05:58, so that forecast (the first one on time) was started by hand. A more reliable start is needed.
 - **Newer weather in the daily job:** on 28 December the 00 UTC run could be downloaded between 05:47 and 05:57 UTC. Watch for a few weeks how often it is too late and the job falls back to the 48-hour weather ("WARNING: the newest weather is missing" in the run's log).
 - **Forecasts for 26 to 29 December were made with the 48-hour weather only,** before the newer weather was added. Keep that in mind when judging the live results.

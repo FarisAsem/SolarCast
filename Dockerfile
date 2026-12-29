@@ -11,9 +11,9 @@ RUN apt-get update \
 WORKDIR /app
 
 # Editable install: the code finds config/, data/ and published/ next to src/.
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml constraints.txt README.md LICENSE ./
 COPY src ./src
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -c constraints.txt -e .
 
 COPY config ./config
 COPY history ./history

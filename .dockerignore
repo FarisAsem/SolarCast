@@ -1,6 +1,7 @@
 # Only what the Dockerfile copies.
 *
 !pyproject.toml
+!constraints.txt
 !README.md
 !LICENSE
 !src

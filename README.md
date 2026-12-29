@@ -130,7 +130,7 @@ python -m venv .venv
 Activate the environment with `source .venv/bin/activate` (macOS, Linux) or `.venv\Scripts\Activate.ps1` (Windows PowerShell). Then:
 
 ```bash
-pip install -e ".[dev]"
+pip install -c constraints.txt -e ".[dev]"
 python -m solarcast.backfill      # download the data (several minutes the first time)
 python -m solarcast.models.blend  # run the backtest (about 10 minutes)
 python -m solarcast.pipeline      # load new data and forecast tomorrow
@@ -157,13 +157,14 @@ docker run -p 8501:8501 solarcast     # then open http://localhost:8501
 | `src/solarcast/pipeline.py` | Daily job: new data, forecast, scores |
 | `app/` | Dashboard, reads only `published/`. `views/` holds the pages, `tables.py` the numbers, `ui.py` the charts |
 | `.github/workflows/` | Daily forecast, and tests on every push |
+| `constraints.txt` | The tested version of every package. The daily job, the tests and Docker install these, so a new release can't break the job overnight |
 | `history/` | Past runs of the newer weather forecast |
 | `notebooks/` | Data exploration and error analysis |
 | `Docs/PROGRESS_LOG.md` | Decisions, results and open issues |
 
 ## What's next
 
-- A range for each hour instead of a single number, wider on days with uncertain weather
+- A likely range that gets wider on days with uncertain weather. Today it only depends on how high the forecast is
 
 ## Data sources
 
