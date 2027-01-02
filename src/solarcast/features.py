@@ -26,7 +26,7 @@ from solarcast.baselines import (
     seasonal_naive,
 )
 from solarcast.config import Location, load_settings
-from solarcast.evaluate import capacity_for_hours
+from solarcast.evaluate import capacity_for_hours, daylight_mask
 from solarcast.ingest.open_meteo import PRECEDING_HOUR_VARIABLES
 
 TARGET = "capacity_factor"
@@ -133,6 +133,47 @@ def recent_yield(radiation: pd.Series, past_mw: pd.Series) -> pd.DataFrame:
     )
 
 
+def past_features(
+    radiation: pd.Series,
+    past_mw: pd.Series,
+    capacity_mw: pd.Series,
+    locations: tuple[Location, ...],
+) -> pd.DataFrame:
+    """What the past generation says about each hour of `radiation`.
+
+    Everything is divided by the capacity of the *target* day. With the
+    capacity of its own day, the yearly update on 1 January would look like
+    a sudden change of the weather or the panels.
+    """
+    hours = radiation.index
+    past = recent_yield(radiation, past_mw)
+    past["last_full_day"] = persistence(past_mw, target_index=hours)
+    past["last_7_full_days"] = seasonal_naive(past_mw, target_index=hours)
+    return use_newest_full_day(past, past_mw, locations).div(capacity_mw.reindex(hours), axis=0)
+
+
+def use_newest_full_day(
+    past: pd.DataFrame, past_mw: pd.Series, locations: tuple[Location, ...]
+) -> pd.DataFrame:
+    """If D-2 isn't published yet, look back from the newest full day instead.
+
+    SMARD is sometimes days late. Every column in `past` looks back from D-2,
+    so day D then gets the row of the last day whose D-2 was complete. Without
+    this, the models would get gaps they have hardly seen in training. A day
+    is complete once all its daylight hours have a value.
+    """
+    days = past.index.floor("D")
+    lag = pd.Timedelta(days=LAST_FULL_DAY_LAG_DAYS)
+    look_back = pd.date_range(days.min() - lag, days.max() + pd.Timedelta(hours=23), freq="h")
+    known = past_mw.reindex(look_back).notna() | ~daylight_mask(look_back, locations)
+    complete = known.groupby(look_back.floor("D")).all()
+
+    # On a complete day only night hours can be missing, and they are 0.
+    past = past.assign(last_full_day=past["last_full_day"].fillna(0))
+    past[~complete.reindex(days - lag).to_numpy()] = float("nan")
+    return past.groupby(past.index.hour).ffill()
+
+
 def clear_sky_index(radiation: pd.Series, clear_sky: pd.Series) -> pd.Series:
     """Forecast radiation as a share of a cloudless sky's radiation.
 
@@ -171,14 +212,7 @@ def build_features(
     clear_sky = features["clear_sky_radiation"]
     features["clear_sky_index"] = clear_sky_index(features["shortwave_radiation"], clear_sky)
 
-    # Past generation is divided by the capacity of the *target* day. With the
-    # capacity of its own day, the yearly update on 1 January would look like
-    # a sudden change of the weather or the panels.
-    past = recent_yield(features["shortwave_radiation"], past_mw)
-    past["last_full_day"] = persistence(past_mw, target_index=hours)
-    past["last_7_full_days"] = seasonal_naive(past_mw, target_index=hours)
-    past = past.div(capacity_mw.reindex(hours), axis=0)
-
+    past = past_features(features["shortwave_radiation"], past_mw, capacity_mw, locations)
     features = features.join([snow_features(features["snowfall"]), past])
     if older_weather is not None:
         features = features.join(older_weather_features(older_weather, clear_sky))

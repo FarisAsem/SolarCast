@@ -53,11 +53,13 @@ def fetch_months(
     end_date: dt.date,
     sleep_seconds: float,
     today: dt.date | None = None,
+    is_complete: Callable[[Any, dt.date], bool] = lambda payload, month: True,
 ) -> list[Path]:
     """Call fetch_month(first_day, last_day) for each month that isn't final yet.
 
     Returns one cache path per month in the range, final or partial. `today`
-    (UTC) defaults to the current date; tests pass it in.
+    (UTC) defaults to the current date; tests pass it in. A month for which
+    is_complete(payload, first day) says no stays partial, however old it is.
     """
     today = today or dt.datetime.now(dt.UTC).date()
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -76,6 +78,7 @@ def fetch_months(
         is_final = end_date >= month_end and today > month_end + dt.timedelta(days=SETTLE_DAYS)
 
         payload = fetch_month(month_start, min(month_end, end_date))
+        is_final = is_final and is_complete(payload, month_start)
         path = final_path if is_final else partial_path
         write_json(path, payload)
         if is_final:

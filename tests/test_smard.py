@@ -67,6 +67,15 @@ def test_fetch_keeps_only_the_requested_german_days(requested):
     assert df["timestamp_utc"].diff().dropna().eq(pd.Timedelta(hours=1)).all()
 
 
+@pytest.mark.parametrize("month, hours", [((2024, 3), 743), ((2024, 10), 745), ((2024, 2), 696)])
+def test_month_is_complete_only_if_every_hour_has_a_value(month, hours):
+    first = dt.date(*month, 1)  # March and October: the clocks change in Germany
+    rows = [[i, 1.0] for i in range(hours)]
+    assert smard._month_is_complete({"series": rows}, first)
+    assert not smard._month_is_complete({"series": rows[:-1]}, first)
+    assert not smard._month_is_complete({"series": rows[:-1] + [[0, None]]}, first)
+
+
 def test_parse_series_turns_null_into_nan():
     df = smard.parse_production_series({"series": [[1711321200000, None]]})
     assert df["value_mw"].dtype == "float64"
@@ -125,10 +134,12 @@ def _not_found(url, params):
     raise NotFoundError(url)
 
 
-def test_a_week_that_has_not_started_is_empty_but_an_old_one_must_exist(monkeypatch):
+def test_a_recent_week_may_be_missing_but_an_old_one_must_exist(monkeypatch):
     monkeypatch.setattr(smard, "get_with_retry", _not_found)
     today = dt.datetime.now(dt.UTC).date()
     assert smard.fetch_actuals(today, today) == {"series": []}
+    last_week = today - dt.timedelta(days=7)  # SMARD can be more than a week late
+    assert smard.fetch_actuals(last_week, today) == {"series": []}
     with pytest.raises(NotFoundError):
         smard.fetch_actuals(dt.date(2024, 3, 27), dt.date(2024, 3, 27))
 

@@ -102,7 +102,10 @@ def make_forecast(con: duckdb.DuckDBPyConnection, now: pd.Timestamp) -> pd.DataF
     last_full_day = tomorrow - pd.Timedelta(days=LAST_FULL_DAY_LAG_DAYS)
     # The hours after 20:00 UTC are dark, so they may be missing.
     if actuals_until < last_full_day + pd.Timedelta(hours=20):
-        print(f"WARNING: generation for {last_full_day:%Y-%m-%d} is incomplete")
+        print(
+            f"WARNING: generation for {last_full_day:%Y-%m-%d} is incomplete, "
+            "using the newest full day"
+        )
 
     month = tomorrow.tz_localize(None).to_period("M")
     forecast = blend.forecast_months(data, [month - 1, month]).reindex(hours)

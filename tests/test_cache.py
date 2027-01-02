@@ -49,6 +49,23 @@ def test_running_month_is_refreshed_not_frozen(tmp_path):
     assert json.loads((tmp_path / "2026-11.partial.json").read_text())["last"] == "2026-11-20"
 
 
+def test_an_old_month_with_gaps_is_downloaded_again(tmp_path):
+    # SMARD was still missing the end of December in January.
+    api, answers = FakeApi(), [False, True]
+    for day in (10, 11, 12):
+        fetch_months(
+            api,
+            tmp_path,
+            dt.date(2026, 12, 1),
+            dt.date(2026, 12, 31),
+            sleep_seconds=0,
+            today=dt.date(2027, 1, day),
+            is_complete=lambda payload, month: answers.pop(0),
+        )
+    assert len(api.calls) == 2  # kept once it is complete
+    assert _files(tmp_path) == ["2026-12.json"]
+
+
 def test_partial_is_replaced_by_final_which_is_never_refetched(tmp_path):
     api = FakeApi()
     _run(api, tmp_path, end=dt.date(2026, 11, 20), today=dt.date(2026, 11, 21))

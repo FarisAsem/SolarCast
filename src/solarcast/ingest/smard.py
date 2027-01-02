@@ -41,6 +41,10 @@ DAY_AHEAD_PRICE = 4169
 
 SLEEP_BETWEEN_CALLS_SECONDS = 0.2
 
+# A week this old must exist. A newer one can be late: on 2 January 2027 the
+# week of 28 December was still missing.
+LATE_DAYS = 60
+
 
 def _berlin_midnight_ms(day: dt.date) -> int:
     """Midnight at the start of `day` in Germany, as SMARD writes it (UTC ms)."""
@@ -60,7 +64,7 @@ def _fetch_days(series: int, first: dt.date, last: dt.date, settings: Settings) 
 
     Downloads every week that overlaps the range, then cuts off the days
     outside it, so consecutive months join without gaps or overlaps. The
-    current week's file may not exist yet on a Monday; that isn't an error.
+    file of a recent week may not exist yet; that isn't an error.
     """
     rows = []
     week = first - dt.timedelta(days=first.weekday())  # the Monday on or before `first`
@@ -68,8 +72,8 @@ def _fetch_days(series: int, first: dt.date, last: dt.date, settings: Settings) 
         try:
             rows += _fetch_file(series, "hour", week, settings)
         except NotFoundError:
-            if week + dt.timedelta(days=7) <= dt.datetime.now(dt.UTC).date():
-                raise  # a week that is over must exist
+            if week + dt.timedelta(days=LATE_DAYS) <= dt.datetime.now(dt.UTC).date():
+                raise
             print(f"  SMARD has no file for the week of {week} yet")
         week += dt.timedelta(days=7)
 
@@ -124,6 +128,17 @@ def fetch_and_cache_capacity(settings: Settings | None = None, refresh: bool = F
     return cache_path
 
 
+def _month_is_complete(payload: dict, month: dt.date) -> bool:
+    """True if every hour of the German month has a value.
+
+    SMARD can be many days late. Without this check, a month would be kept
+    with its gaps and never downloaded again.
+    """
+    next_month = (month + dt.timedelta(days=31)).replace(day=1)
+    hours = (_berlin_midnight_ms(next_month) - _berlin_midnight_ms(month)) // 3_600_000
+    return sum(value is not None for _, value in payload["series"]) >= hours
+
+
 def fetch_range_chunked(
     fetch_fn: Callable[[dt.date, dt.date, Settings], dict],
     kind: str,
@@ -140,6 +155,7 @@ def fetch_range_chunked(
         start_date,
         end_date,
         sleep_seconds=0,  # _fetch_file already pauses after every call
+        is_complete=_month_is_complete,
     )
 
 

@@ -106,12 +106,14 @@ def test_without_the_newest_weather_the_older_one_is_used(con, capsys):
     assert both["solarcast_mw"].tolist() != fallback["solarcast_mw"].tolist()
 
 
-def test_missing_last_day_gives_a_warning_but_still_a_forecast(con, capsys):
-    con.execute("DELETE FROM actuals WHERE hour_utc >= '2024-06-19'")
+def test_days_of_missing_generation_give_a_warning_and_hardly_change_the_forecast(con, capsys):
+    on_time = pipeline.make_forecast(con, NOW)
+    assert "WARNING" not in capsys.readouterr().out
+    con.execute("DELETE FROM actuals WHERE hour_utc >= '2024-06-10'")  # ten days late
     forecast = pipeline.make_forecast(con, NOW)
     assert "2024-06-19 is incomplete" in capsys.readouterr().out
-    assert forecast["solarcast_mw"].notna().all()
-    assert forecast["actuals_until"].iloc[0] == pd.Timestamp("2024-06-18T23:00Z")
+    assert forecast["actuals_until"].iloc[0] == pd.Timestamp("2024-06-09T23:00Z")
+    assert np.allclose(forecast["solarcast_mw"], on_time["solarcast_mw"], atol=10)
 
 
 # --- saving ------------------------------------------------------------------

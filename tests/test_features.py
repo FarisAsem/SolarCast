@@ -74,6 +74,32 @@ def test_target_is_not_among_the_features():
     assert ft.TARGET not in _features(_weather(hours), _past(hours))
 
 
+# --- generation that is published late ----------------------------------------
+
+PAST_COLUMNS = ["yield_7d", "yield_30d", "last_full_day", "last_7_full_days"]
+
+
+def test_late_generation_is_replaced_by_the_newest_full_day():
+    hours = _hours("2024-06-01", 20)
+    weather, past = _weather(hours), _past(hours)
+    on_time = _features(weather, past)[PAST_COLUMNS]
+    # Nothing known after 14 June, 10:00. So 13 June is the newest full day,
+    # and every later forecast gets what 15 June would have got.
+    late = _features(weather, past.loc[:"2024-06-14 10:00"])[PAST_COLUMNS]
+
+    pd.testing.assert_frame_equal(late.loc[:"2024-06-15"], on_time.loc[:"2024-06-15"])
+    for day in ("2024-06-16", "2024-06-20"):
+        assert late.loc[day].to_numpy().tolist() == on_time.loc["2024-06-15"].to_numpy().tolist()
+
+
+def test_a_day_with_only_night_hours_missing_is_complete():
+    hours = _hours("2024-06-01", 12)
+    weather, past = _weather(hours), _past(hours)
+    result = _features(weather, past.loc[:"2024-06-10 20:00"]).loc["2024-06-12", "last_full_day"]
+    assert result.iloc[:21].tolist() == past.loc["2024-06-10"].iloc[:21].tolist()
+    assert result.iloc[21:].tolist() == [0, 0, 0]
+
+
 # --- alignment ---------------------------------------------------------------
 
 
