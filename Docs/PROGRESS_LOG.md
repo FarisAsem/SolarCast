@@ -1,6 +1,6 @@
 # SolarCast DE – Progress Log
 
-_Last updated: 29 December 2026 (newer weather and new dashboard online)_
+_Last updated: 2 January 2027 (late SMARD data handled)_
 
 ## Current status
 - **Phase:** 6 – polish. Phases 1 to 5 are done
@@ -115,6 +115,9 @@ _Last updated: 29 December 2026 (newer weather and new dashboard online)_
 | 24 Dec 2026 | Walk-forward training stops one full day before the test month | The forecast for the 1st is made at ~08:00 UTC on the day before, when that day's generation isn't known yet (hard rule 3) |
 | 24 Dec 2026 | Generation, official forecast and installed capacity come from **SMARD** instead of Energy-Charts | Energy-Charts' whole API was down (503). SMARD has every hour from Jan 2024 to Nov 2026, and its official forecast is identical (within 0.5 MW on 1 June 2024). All three come from one source because SMARD's generation is 6.7% higher than Energy-Charts' on that day, by the same factor in every hour. The reason is unknown |
 | 24 Dec 2026 | Accept yearly capacity steps instead of interpolating | SMARD updates solar capacity once a year. Interpolating towards next January's value would use a number not known at forecast time |
+| 2 Jan 2027 | If SMARD is late, all features from past generation look back from the newest full day instead of D-2 | SMARD stopped on 27 December and was still stuck on 2 January. With gaps, the error on 8 validation months rose from 1,579 MW to 1,949 (5 days late) and 2,233 (10 days late). Now it is 1,566 and 1,556 (all before the level correction). With data on time nothing changes, so the backtest stays valid |
+| 2 Jan 2027 | A SMARD month is kept as final only if every hour has a value, and a missing week is an error only after 60 days | Otherwise December would have been frozen with its gaps, and the job would have failed on 4 January |
+| 2 Jan 2027 | No separate LightGBM models for the four grid areas | Validation year: 1,435 to 1,407 MW. Test year, run once: 1,572 to 1,568 MW (95% range of the difference -19 to +12). Not worth four more models and downloads |
 | 28 Dec 2026 | Two weather forecasts as input: ECMWF's 00 UTC run of the same morning, and the 48-hour one | Validation year: 1.88% to 1.66%, better in 11 of 12 months. Test year, run once: 1.72% to 1.53% (95% range of the gain 0.11 to 0.27 points). The new run alone brought no clear gain (LightGBM with correction 1.96% to 1.93%): the two make partly different mistakes |
 | 28 Dec 2026 | Training starts on 15 March 2024 instead of 20 January | Open-Meteo's archive of single runs starts there. With the old weather, the shorter history changed the test year only from 1.71% to 1.72% |
 | 28 Dec 2026 | Past morning runs are kept in the repo as one 1.5 MB file | Every day needs its own slow request, so all of them take hours. The daily job must be able to start from an empty cache |
@@ -160,7 +163,8 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **The test year is not completely untouched:** the ideas for snow, recent yield and the level correction came from looking at earlier errors in it. The choice between variants used earlier months only. Say this openly. The daily pipeline (Phase 5) will give a truly fresh test.
 - **When did SMARD publish each year's capacity?** The backtest uses the 2026 figure from 1 January 2026. If it came out later, the live forecast would have had to use the old one.
 - **Another idea for the weather input:** more locations. V2.
-- **SMARD's solar data was a day late on all three mornings checked:** on 26 December at 08:10 UTC it ended on 24 December, on 27 December at 08:11 on 25 December, on 28 December at 05:30 on 26 December, while wind was more up to date. All in the holidays, so keep checking `actuals_until` in `published/forecasts.csv` until the first normal week of January. The job warns and forecasts without the missing day. If it is always late, move the look-back from D-2 to D-3 in the backtest too: the error on the validation year would rise from 1.95% to 1.98% (LightGBM with level correction).
+- **SMARD is often late:** a day late on 26, 27 and 28 December, then stuck at 27 December because TenneT's data was missing. The forecast handles this since 2 January 2027. Past forecasts can only be scored once SMARD has the real values. Keep an eye on `actuals_until` in `published/forecasts.csv`.
+- **Forecasts for 30 December 2026 to 3 January 2027 were made with gaps in the past generation,** before this was fixed.
 - **NumPy is limited to versions below 2.6,** because TensorFlow 2.22 crashes with 2.6 when loading. Remove the limit in `pyproject.toml` once a newer TensorFlow works with it.
 - **GitHub starts the planned runs very late or not at all:** the only ones so far began on 26 December at 16:50 and on 27 December at 17:21 UTC, although there were several each morning. On 28 December none of the hourly starts from 01:37 to 05:37 had begun by 05:58, so that forecast (the first one on time) was started by hand. A more reliable start is needed.
 - **Newer weather in the daily job:** on 28 December the 00 UTC run could be downloaded between 05:47 and 05:57 UTC. Watch for a few weeks how often it is too late and the job falls back to the 48-hour weather ("WARNING: the newest weather is missing" in the run's log).
@@ -168,6 +172,6 @@ _SMARD data, 4,632 daylight hours, December 2025 – November 2026. Per-month va
 - **`history/weather_morning.parquet` ends on a fixed day** (now 29 December 2026). The daily job downloads later days and keeps them in GitHub's cache. Once in a while, download the missing days and run `python -m solarcast.ingest.morning_run`, so that a lost cache doesn't mean hours of downloading.
 
 ## Next 3 tasks
-1. Find a reliable way to start the daily job, and check how often the newest weather is in time
-2. Check the first week of automatic forecasts
+1. Check that the daily job works with the late data, and that past days get scored once SMARD has them
+2. Decide on a second forecast in the afternoon (depends on whether its data arrives in time)
 3. Explain the whole project in interview style, module by module

@@ -113,7 +113,7 @@ Every morning GitHub Actions loads the new data, trains both models again, forec
 - **The newest weather may come late:** the backtest assumes that it is always there in time. When it isn't, that day's forecast is as good as the older version of this project (average error 1,750 MW).
 - **Free data limits:** the weather archive answers slowly and has a daily limit. Loading all past runs takes hours, so they are kept in this repo.
 - **The test year is not perfectly untouched:** the ideas for the snow and recent-yield features, the level correction and the newer weather came from earlier errors in it. The choice between variants used earlier months only. The daily forecasts are the truly fresh test.
-- **Yesterday's generation may be missing:** the backtest assumes it is known in the morning. On 26, 27 and 28 December 2026 SMARD did not have it yet, and it is not clear yet if that is only so during the holidays. The job then forecasts without it. If it were always missing, the error would be about 1.5% higher (LightGBM on the 12 months before the test year).
+- **SMARD can be days late:** the backtest assumes that the generation of the last full day is always known. In the last week of 2026, SMARD stopped on 27 December and had nothing newer for days. The job then looks back from the newest full day it has. In a test on 8 earlier months, this kept the error almost the same with data 1, 5 or 10 days late (about 1,560 to 1,590 MW, against 1,580 MW on time, before the level correction).
 - **Yearly capacity:** SMARD updates installed capacity once a year, and the backtest assumes each figure was known on 1 January.
 - **Undocumented source:** SMARD's download addresses are the ones its website uses. They could change without notice.
 
